@@ -1,0 +1,62 @@
+Build a modern dark-mode Flutter Android Warehouse Stock Management application using an Architectural CAD Blueprint UI theme (deep navy blueprint grid background #040B16, dark slate-navy cards #0A1324 with subtle 1px glowing cyan borders #38BDF8, crisp white typography, and glowing amber-orange #F59E0B active highlights), backed by Supabase (supabase_flutter, excel, path_provider, share_plus).
+
+1. Dynamic Custom Icons & Auto-Color Detection (CustomPainter / Vector Widgets)
+
+Every product card, search result, and counter must dynamically render a custom 3D-styled isometric schematic icon parsed automatically from the product name (nom_produit):
+• Product Type Detection:
+	• BAC (Battery Casing Box): Hollow open-top molded automotive battery casing with internal cell divider walls.
+		• A/T (Avec Talon): Renders with a protruding bottom mounting flange/ribbed base rim around the bottom edge.
+		• S/T (Sans Talon): Renders with smooth, flush vertical side walls straight to a flat bottom (no bottom flange).
+	• COUV (Battery Top Cover/Lid): Molded automotive battery top lid with terminal posts, vent caps, and a folding carrying handle.
+		• A/Q / A/ŒIL / OEIL (Avec Œil Magique): Renders with a circular green/dark optical indicator hole in the center-front deck.
+		• S/Q (Sans Œil Magique): Renders with a completely solid, smooth top surface (no hole).
+	• Accessories (Accessoires Batterie):
+		• BOUCHON / BOUCHONS: Smooth T-shaped mushroom plug with a wide rounded flat top cap and a tall, elongated smooth cylindrical bottom stem (no threads or collar).
+		• POIGNÉE / POIGNEES: Molded clip-on folding carrying handle strap.
+		• CACHE-BORNE / CACHE BORNES: Red (+) and Black (-) protective terminal caps.
+		• ŒIL MAGIQUE / VOYANT: Standalone optical hydrometer indicator plug with a green bullseye lens and clear prism stem.
+		• ÉTIQUETTE / PASTILLE: Stacked battery labels and circular flame-arrestor discs.
+• Automatic Color Detection (applies to BAC, COUV, and BOUCHONS):
+	• Check BLANC first → Pure crisp white (#F8FAFC) with slate-blue edge lines.
+	• BL / BLEU / BLUE → Cobalt electric blue (#2563EB).
+	• GR / GRIS → Industrial metallic grey (#9CA3AF).
+	• NE / NOIR / NOIRE → Matte obsidian black (#18181B) with glowing silver-gold edge highlights so it pops on the dark background.
+
+2. Authentication & Slide-Over Navigation
+
+• Login Screen: Clean dark CAD card with "Nom d'utilisateur", "Mot de passe" (with show/hide eye icon), and a large "Se connecter" button (no demo shortcuts). Maps "AKRAM MAZZAL" / "AKRAM MZZAL" → "akramakrnu@gmail.com" (initial password "amin.amin") and any other name → "name@stock.local". Checks user_roles in Supabase to detect Admin vs User.
+• Global Top AppBar & Right-Side 3-Dots (⋮) Slide-Over Drawer: AppBar shows current screen title, green "En ligne" live status indicator, user name, refresh button, logout button, and a ⋮ button opening a right-side slide-over Drawer with:
+	1. Home
+	2. Entrepôts
+	3. Emplacements
+	4. Recherche
+	5. Paramètres
+	6. Historique & Export Excel
+	7. Utilisateurs (visible to Admins only)
+
+3. All 7 Application Screens & Realtime Logic
+
+1. Home:
+	• Commandes Production (Multi-Item Orders): Admins create production requests with a destination title and multiple product lines; workers tap "Chercher →" on any line to jump directly to Recherche with that product pre-filled; Admins mark orders "Terminé".
+	• Alert Cards: Live counts for "Emplacements Vides" (qte_total == 0) and "Rangées en Surplus" (nbre_de_p > capacite_max).
+	• Product Family Counters: "BAC L3 (Tous)", "BAC L2 GRIS", "COUV L4 NOIRE STD S/Q", "COUV L4 NOIRE STD A/Q" with their matching dynamic custom icons.
+2. Entrepôts (Floors & Interactive MMPC.ASSEMBLAGE CAD Blueprint Map):
+	• Lists warehouse cards from warehouses (ASSEMBLAGE, ZAKOURA, DÉPÔT A, PUNCHING, LIQATTI) with multi-floor drill-down (Étage 1, Étage 2, etc.).
+	• For ASSEMBLAGE → Étage 1, renders an interactive CAD blueprint map of MMPC.ASSEMBLAGE with clickable zone blocks (Z.G, Z.H, Z.E, Z.F, Z.B, Z.C, Z.D, ZA RECEPTION) that highlight in glowing amber-orange when selected and filter the live inventory rows underneath.
+3. Emplacements (Capacity & Smart Consolidation):
+	• Search bar + 3 filter chips ("Toutes" | "Surplus" | "Même lot").
+	• Places Disponibles (Consolidation Cards): Automatically groups identical nom_produit + code_lot pairs across warehouses and lists all locations with remaining capacity (read-only guidance, no manual transfer buttons).
+	• Full-width row cards displaying current / max pallets, occupation progress bar, and a yellow "EMPLACEMENT VIDE" badge when total quantity is 0.
+4. Recherche (Smart Synonym Search, DDMMYY FIFO #1 & Bottom-Sheet Modifier):
+	• Order-independent multi-keyword search with French warehouse synonyms (GR=GRIS, NE=NOIR/NOIRE, BL=BLEU/BLUE/BLANC, FB=FABCOM, NT=NEW TECH, OEIL=A/ŒIL) plus a warehouse filter dropdown ("Tous les entrepôts" or specific warehouse).
+	• Parses code_lot in DDMMYY (Day-Month-Year) format, sorting the oldest batch strictly to the #1 top spot with a bright yellow FIFO #1 badge (excluding 0-quantity rows).
+	• Tapping "Modifier" opens a full bottom-sheet editor with: Nom du produit (editable to replace product when empty), Code Lot (JJMMAA), Qté par palette, Nombre palettes, Ajout pièces, Capacité max rangée, live auto-calculated Qté totale ((qté/p * Nbre P) + Ajout), "Vider (0)" button, and "Enregistrer".
+5. Paramètres:
+	• Create new warehouses with initial floor count (1 to 4 Étages).
+	• Add new rows with Entrepôt, Étage, Code rangée, Nom du produit (with auto-complete chips from existing products), Code Lot (JJMMAA), Capacité max rangée, Qté par palette, Nombre palettes, and Ajout pièces.
+	• Configured warehouses list with a "+ Étage" button on every warehouse card to add Étage 2, Étage 3, or Étage 4 anytime.
+6. Historique & Export Excel:
+	• Live audit logs from history_log + 1-click "Exporter Tout le Stock en Excel (.xlsx)" button using excel and share_plus.
+7. Utilisateurs (Admin Only):
+	• Create new accounts (Name, Password min 6 chars, Role: User or Admin) and delete non-primary accounts.
+8. Realtime Sync: Subscribe to Supabase Postgres changes on inventory, warehouses, and production_requests so all Android devices update live without refreshing.

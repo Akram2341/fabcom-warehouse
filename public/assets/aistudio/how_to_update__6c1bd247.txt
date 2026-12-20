@@ -1,0 +1,52 @@
+To make your app 100% accurate to your Excel file—including your warehouse maps, floors, zones, and exact quantities—you should import your Excel data directly into your Supabase database (or add an Excel Import button inside Paramètres) rather than hardcoding it into the .apk.
+
+1. How to Put Your Excel Data & Maps into the App (100% Exact)
+
+Your app reads all warehouses, floors (Étage 1–4), zones (Z.B–Z.H), rows (Code rangée), products (nom_produit), batch codes (code_lot), and quantities directly from Supabase.
+
+Option A: Fast Bulk Import via Supabase Dashboard (Zero Code Changes)
+
+1. Format Your Excel Columns to Match Supabase:
+Open your Excel file and rename the headers on your stock sheet to match your inventory table columns exactly:
+	• entrepot (e.g., ASSEMBLAGE, ZAKOURA, LIQATTI)
+	• etage (e.g., Étage 1, Étage 2)
+	• zone (e.g., Z.H, Z.G, ZA RECEPTION)
+	• code_rangee (e.g., R-04)
+	• nom_produit (e.g., BAC L3 GRIS A/T)
+	• code_lot (in JJMMAA format, e.g., 181226)
+	• capacite_max (max pallets per row)
+	• qte_par_palette (units per pallet)
+	• nbre_de_p (number of full pallets)
+	• ajout_pieces (loose units)
+2. Save as .csv (UTF-8):
+In Excel, click File → Save As → CSV UTF-8 (Comma delimited) (*.csv).
+3. Import into Supabase:
+	• Open your Supabase Dashboard → Table Editor → select your inventory table.
+	• Click Insert → Import data from CSV and upload your .csv file.
+	• Every Android phone running your app will immediately update with your exact Excel rows.
+
+Option B: Add a "Importer Excel (.xlsx)" Button in Paramètres
+
+Ask your VS Code AI to add an Excel Import button next to your Export Excel button using the file_picker and excel Flutter packages. That way, you can pick any .xlsx file directly on your phone and overwrite or update Supabase in one tap.
+
+2. How to Put Your Warehouse Floorplan Maps from Excel into the App
+
+• Interactive Zone Map (MMPC.ASSEMBLAGE):
+The clickable blueprint map in Entrepôts works by matching the zone column in your database (Z.G, Z.H, Z.E, Z.F, Z.B, Z.C, Z.D, ZA RECEPTION). As long as your Excel rows use those exact zone codes in the zone column, tapping a zone block on the map automatically calculates its fill percentage and filters the exact rows underneath.
+• Custom Layouts for Other Warehouses (ZAKOURA, LIQATTI, etc.):
+If you have visual rack layouts drawn in Excel for other warehouses, take a screenshot of the Excel layout (or describe the block positions—e.g., "Z.A on top left, Z.B on top right, Allée Centrale in middle") and ask your VS Code AI to add a matching CAD grid widget for that warehouse name.
+
+3. What If You See Numbers That Don't Match Your Excel File?
+
+If a quantity or lot looks different from your Excel sheet, check these 3 common causes:
+1. Formula Mismatch (qte_total):
+Your app calculates total stock as:
+\(\text{Qté totale}=(\text{Qté par palette}\times \text{Nombre\ palettes})+\text{Ajout\ pièces}\)
+Make sure your Excel sheet uses this exact same formula and doesn't have hidden manual overrides.
+2. Old Test Rows Still in Supabase:
+Before importing your real Excel file, delete any sample/test rows in Supabase → Table Editor → inventory so test numbers aren't added to your real totals.
+3. Date Format on code_lot (JJMMAA):
+Excel sometimes strips leading zeros from dates (turning 051226 into 51226). Format the code_lot column in Excel as Text before saving so all 6 digits (JJMMAA) stay intact for FIFO #1 sorting.
+Would you like me to:
+• Write the exact prompt for your VS Code AI to add a 1-tap "Importer Excel (.xlsx)" button inside your app so you never have to use the Supabase website to upload Excel files
+• Help map out the exact zone grid coordinates for your other warehouses (ZAKOURA, DÉPÔT A, PUNCHING, LIQATTI)

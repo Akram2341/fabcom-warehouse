@@ -1,0 +1,879 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  INITIAL_HISTORY,
+  INITIAL_INVENTORY,
+  INITIAL_ORDERS,
+  INITIAL_WAREHOUSES,
+} from '../data/seedData';
+import type {
+  AppUser,
+  AuditAction,
+  HistoryLogEntry,
+  InventoryRow,
+  ProductionLineItem,
+  ProductionRequest,
+  SessionUser,
+  SheetsSyncStatus,
+  UserRole,
+  Warehouse,
+} from '../types/warehouse';
+import {
+  DEFAULT_SHEETS_WEB_APP_URL,
+  fetchGoogleSheetsData,
+  postGoogleSheetsStockUpdate,
+  SheetsApiError,
+} from '../utils/sheetsApi';
+import {
+  computeTotal,
+  hashPassword,
+  makeId,
+  normalizeText,
+  padCodeLot,
+  resolveEmailFromUsername,
+} from '../utils/warehouseLogic';
+
+const STORAGE_KEYS = {
+  users: 'fabcom_cad_users_v1',
+  session: 'fabcom_cad_session_v1',
+  warehouses: 'fabcom_cad_warehouses_v3',
+  inventory: 'fabcom_cad_inventory_v3',
+  orders: 'fabcom_cad_orders_v3',
+  history: 'fabcom_cad_history_v3',
+  sheetsUrl: 'fabcom_cad_sheets_url_v2',
+};
+
+const LEGACY_STORAGE_KEYS = [
+  'fabcom_cad_sheets_url_v1',
+  'fabcom_cad_warehouses_v1',
+  'fabcom_cad_inventory_v1',
+  'fabcom_cad_orders_v1',
+  'fabcom_cad_history_v1',
+  'fabcom_cad_warehouses_v2',
+  'fabcom_cad_inventory_v2',
+  'fabcom_cad_orders_v2',
+  'fabcom_cad_history_v2',
+];
+
+function clearLegacySheetsCache(): void {
+  try {
+    for (const key of LEGACY_STORAGE_KEYS) {
+      localStorage.removeItem(key);
+    }
+    // Always clear any previously cached URL so the app boots with DEFAULT_SHEETS_WEB_APP_URL
+    localStorage.removeItem(STORAGE_KEYS.sheetsUrl);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage<T>(key: string, value: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Storage quota or restricted context
+  }
+}
+
+interface UpdateRowInput {
+  nom_produit: string;
+  code_lot: string;
+  qte_par_palette: number;
+  nbre_de_p: number;
+  ajout_pieces: number;
+  capacite_max: number;
+}
+
+interface AddRowInput {
+  entrepot: string;
+  etage: string;
+  zone: string;
+  code_rangee: string;
+  nom_produit: string;
+  code_lot: string;
+  capacite_max: number;
+  qte_par_palette: number;
+  nbre_de_p: number;
+  ajout_pieces: number;
+}
+
+interface WarehouseContextValue {
+  ready: boolean;
+  session: SessionUser | null;
+  users: AppUser[];
+  warehouses: Warehouse[];
+  inventory: InventoryRow[];
+  orders: ProductionRequest[];
+  history: HistoryLogEntry[];
+  isOnline: boolean;
+  lastSyncAt: string;
+  sheetsUrl: string;
+  sheetsStatus: SheetsSyncStatus;
+  sheetsError: string | null;
+  syncFromSheets: (overrideUrl?: string, silent?: boolean) => Promise<boolean>;
+  toastMessage: string | null;
+  clearToast: () => void;
+  showToast: (msg: string) => void;
+  login: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  logout: () => void;
+  refreshData: () => void;
+  updateInventoryRow: (id: string, input: UpdateRowInput) => Promise<void>;
+  emptyInventoryRow: (id: string) => Promise<void>;
+  addInventoryRow: (input: AddRowInput) => void;
+  importInventoryRows: (rows: InventoryRow[], mode: 'replace' | 'merge', fileName: string) => void;
+  addWarehouse: (name: string, floors: number, description?: string) => { ok: boolean; error?: string };
+  addFloorToWarehouse: (warehouseId: string) => void;
+  createProductionOrder: (destination: string, items: Omit<ProductionLineItem, 'id'>[]) => void;
+  markOrderDone: (orderId: string) => void;
+  createUserAccount: (username: string, password: string, role: UserRole) => Promise<{ ok: boolean; error?: string }>;
+  deleteUserAccount: (userId: string) => void;
+  recordExportHistory: (rowCount: number) => void;
+}
+
+const WarehouseContext = createContext<WarehouseContextValue | null>(null);
+
+export function WarehouseProvider({ children }: { children: React.ReactNode }) {
+  const [ready, setReady] = useState(false);
+  const [users, setUsers] = useState<AppUser[]>([]);
+  const [session, setSession] = useState<SessionUser | null>(() =>
+    readStorage<SessionUser | null>(STORAGE_KEYS.session, null)
+  );
+  const [warehouses, setWarehouses] = useState<Warehouse[]>(() => {
+    clearLegacySheetsCache();
+    return INITIAL_WAREHOUSES;
+  });
+  const [inventory, setInventory] = useState<InventoryRow[]>(INITIAL_INVENTORY);
+  const [orders, setOrders] = useState<ProductionRequest[]>(() =>
+    readStorage<ProductionRequest[]>(STORAGE_KEYS.orders, INITIAL_ORDERS)
+  );
+  const [history, setHistory] = useState<HistoryLogEntry[]>(INITIAL_HISTORY);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [lastSyncAt, setLastSyncAt] = useState(() => new Date().toISOString());
+  const [sheetsUrl, setSheetsUrl] = useState<string>(DEFAULT_SHEETS_WEB_APP_URL);
+  const [sheetsStatus, setSheetsStatus] = useState<SheetsSyncStatus>('idle');
+  const [sheetsError, setSheetsError] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+  }, []);
+
+  const clearToast = useCallback(() => {
+    setToastMessage(null);
+  }, []);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = window.setTimeout(() => setToastMessage(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toastMessage]);
+
+  // Seed default user accounts (with hashed passwords) once on first load
+  useEffect(() => {
+    let active = true;
+    async function initUsers() {
+      const existing = readStorage<AppUser[]>(STORAGE_KEYS.users, []);
+      if (existing.length > 0) {
+        if (active) {
+          setUsers(existing);
+          setReady(true);
+        }
+        return;
+      }
+      const adminHash = await hashPassword('amin.amin');
+      const operatorHash = await hashPassword('stock123');
+      const seeded: AppUser[] = [
+        {
+          id: 'usr_akram',
+          username: 'AKRAM MAZZAL',
+          email: 'akramakrnu@gmail.com',
+          role: 'admin',
+          passwordHash: adminHash,
+          isPrimary: true,
+          createdAt: new Date(Date.now() - 86400000 * 30).toISOString(),
+        },
+        {
+          id: 'usr_samir',
+          username: 'SAMIR K.',
+          email: resolveEmailFromUsername('SAMIR K.'),
+          role: 'user',
+          passwordHash: operatorHash,
+          createdAt: new Date(Date.now() - 86400000 * 14).toISOString(),
+        },
+        {
+          id: 'usr_amine',
+          username: 'AMINE T.',
+          email: resolveEmailFromUsername('AMINE T.'),
+          role: 'user',
+          passwordHash: operatorHash,
+          createdAt: new Date(Date.now() - 86400000 * 7).toISOString(),
+        },
+      ];
+      writeStorage(STORAGE_KEYS.users, seeded);
+      if (active) {
+        setUsers(seeded);
+        setReady(true);
+      }
+    }
+    initUsers();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persist changes to localStorage
+  useEffect(() => {
+    if (!ready) return;
+    writeStorage(STORAGE_KEYS.warehouses, warehouses);
+  }, [warehouses, ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    writeStorage(STORAGE_KEYS.inventory, inventory);
+  }, [inventory, ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    writeStorage(STORAGE_KEYS.orders, orders);
+  }, [orders, ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    writeStorage(STORAGE_KEYS.history, history);
+  }, [history, ready]);
+
+  useEffect(() => {
+    if (!ready || users.length === 0) return;
+    writeStorage(STORAGE_KEYS.users, users);
+  }, [users, ready]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.session, session);
+  }, [session]);
+
+  // Live online/offline + cross-tab sync
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    const onStorage = (ev: StorageEvent) => {
+      if (!ev.newValue) return;
+      try {
+        if (ev.key === STORAGE_KEYS.inventory) setInventory(JSON.parse(ev.newValue));
+        if (ev.key === STORAGE_KEYS.warehouses) setWarehouses(JSON.parse(ev.newValue));
+        if (ev.key === STORAGE_KEYS.orders) setOrders(JSON.parse(ev.newValue));
+        if (ev.key === STORAGE_KEYS.history) setHistory(JSON.parse(ev.newValue));
+        if (ev.key === STORAGE_KEYS.users) setUsers(JSON.parse(ev.newValue));
+        setLastSyncAt(new Date().toISOString());
+      } catch {
+        // Ignore malformed payloads
+      }
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const syncFromSheets = useCallback(
+    async (overrideUrl?: string, silent = false): Promise<boolean> => {
+      const targetUrl = (overrideUrl ?? sheetsUrl ?? DEFAULT_SHEETS_WEB_APP_URL).trim();
+      if (!targetUrl) return false;
+      if (overrideUrl) {
+        setSheetsUrl(targetUrl);
+        writeStorage(STORAGE_KEYS.sheetsUrl, targetUrl);
+      }
+      setSheetsStatus('loading');
+      setSheetsError(null);
+      try {
+        const result = await fetchGoogleSheetsData(targetUrl);
+        setWarehouses(result.warehouses);
+        setInventory(result.inventory);
+        setHistory(result.history);
+        setSheetsStatus('connected');
+        setLastSyncAt(new Date().toISOString());
+        if (!silent) {
+          showToast(
+            `Google Sheets synchronisé (${result.inventory.length} ligne${result.inventory.length > 1 ? 's' : ''})`
+          );
+        }
+        return true;
+      } catch (err) {
+        if (err instanceof SheetsApiError && err.code === 'AUTH_REQUIRED') {
+          setSheetsStatus('auth_required');
+          setSheetsError(err.message);
+        } else {
+          setSheetsStatus('error');
+          setSheetsError(
+            err instanceof Error
+              ? err.message
+              : 'Erreur lors de la connexion à Google Sheets.'
+          );
+        }
+        if (!silent) {
+          showToast('En attente de connexion Google Sheets');
+        }
+        return false;
+      }
+    },
+    [sheetsUrl, showToast]
+  );
+
+  // Initial silent sync attempt from the configured Google Sheets Web App URL
+  useEffect(() => {
+    if (!ready) return;
+    void syncFromSheets(undefined, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+
+  const pushLog = useCallback(
+    (entry: Omit<HistoryLogEntry, 'id' | 'timestamp' | 'user'> & { user?: string }) => {
+      const log: HistoryLogEntry = {
+        ...entry,
+        id: makeId('log'),
+        user: entry.user || session?.username || 'SYSTÈME',
+        timestamp: new Date().toISOString(),
+      };
+      setHistory((prev) => [log, ...prev].slice(0, 250));
+    },
+    [session]
+  );
+
+  const login = useCallback(
+    async (rawUsername: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      const username = rawUsername.trim();
+      if (!username || !password) {
+        return { ok: false, error: "Veuillez saisir votre nom d'utilisateur et votre mot de passe." };
+      }
+      const mappedEmail = resolveEmailFromUsername(username);
+      const pwHash = await hashPassword(password);
+
+      const matched = users.find(
+        (u) =>
+          u.email.toLowerCase() === mappedEmail.toLowerCase() ||
+          normalizeText(u.username) === normalizeText(username)
+      );
+
+      if (!matched || matched.passwordHash !== pwHash) {
+        return { ok: false, error: 'Identifiants incorrects. Vérifiez votre nom et mot de passe.' };
+      }
+
+      setSession({
+        id: matched.id,
+        username: matched.username,
+        email: matched.email,
+        role: matched.role,
+      });
+      setLastSyncAt(new Date().toISOString());
+      return { ok: true };
+    },
+    [users]
+  );
+
+  const logout = useCallback(() => {
+    setSession(null);
+  }, []);
+
+  const refreshData = useCallback(() => {
+    void syncFromSheets(undefined, false);
+  }, [syncFromSheets]);
+
+  const recomputeFloorKpis = useCallback(
+    (nextInventory: InventoryRow[]) => {
+      setWarehouses((prevWh) =>
+        prevWh.map((w) => {
+          if (!w.floorList || w.floorList.length === 0) return w;
+          const updatedFloors = w.floorList.map((fl) => {
+            const rowsOnFloor = nextInventory.filter(
+              (r) =>
+                (r.tab_name && normalizeText(r.tab_name) === normalizeText(fl.tab_name)) ||
+                (normalizeText(r.entrepot) === normalizeText(w.name) &&
+                  normalizeText(r.etage) === normalizeText(fl.floor_name))
+            );
+            if (rowsOnFloor.length === 0) return fl;
+            let couv = 0;
+            let bac = 0;
+            for (const r of rowsOnFloor) {
+              const norm = normalizeText(r.nom_produit);
+              if (norm.includes('COUV')) couv += r.qte_total;
+              else if (norm.includes('BAC')) bac += r.qte_total;
+            }
+            return { ...fl, somme_couv: couv, somme_bac: bac };
+          });
+          return { ...w, floorList: updatedFloors };
+        })
+      );
+    },
+    []
+  );
+
+  const updateInventoryRow = useCallback(
+    async (id: string, input: UpdateRowInput) => {
+      const target = inventory.find((r) => r.id === id);
+      if (!target) return;
+
+      const newTotal = computeTotal(input.qte_par_palette, input.nbre_de_p, input.ajout_pieces);
+      const delta = newTotal - target.qte_total;
+      const nextRow: InventoryRow = {
+        ...target,
+        nom_produit: input.nom_produit.trim().toUpperCase(),
+        code_lot: padCodeLot(input.code_lot),
+        qte_par_palette: Math.max(0, Math.round(input.qte_par_palette)),
+        nbre_de_p: Math.max(0, Math.round(input.nbre_de_p)),
+        ajout_pieces: Math.max(0, Math.round(input.ajout_pieces)),
+        capacite_max: Math.max(0, Math.round(input.capacite_max)),
+        qte_total: newTotal,
+        updatedAt: new Date().toISOString(),
+        updatedBy: session?.username || 'UTILISATEUR',
+      };
+
+      const nextInventory = inventory.map((r) => (r.id === id ? nextRow : r));
+      setInventory(nextInventory);
+      recomputeFloorKpis(nextInventory);
+
+      const action: AuditAction = newTotal === 0 ? 'VIDE' : 'MODIFICATION';
+      pushLog({
+        action,
+        nom_produit: nextRow.nom_produit || target.nom_produit,
+        entrepot: nextRow.entrepot,
+        zone: nextRow.zone,
+        code_rangee: nextRow.code_rangee,
+        code_lot: nextRow.code_lot,
+        delta_unites: delta,
+        details:
+          newTotal === 0
+            ? 'Rangée vidée (0 unité)'
+            : `${nextRow.nbre_de_p} pal. × ${nextRow.qte_par_palette} + ${nextRow.ajout_pieces}`,
+      });
+      setLastSyncAt(new Date().toISOString());
+
+      // Send live POST update_stock to Google Sheets Web App when row is sheet-backed
+      if (target.tab_name && target.row_num !== undefined) {
+        const res = await postGoogleSheetsStockUpdate(sheetsUrl, {
+          type: 'update_stock',
+          tab_name: target.tab_name,
+          row_num: target.row_num,
+          emp_col_1based: target.emp_col_1based ?? 1,
+          worker: session?.username || 'UTILISATEUR',
+          warehouse: target.entrepot,
+          floor: target.etage,
+          emplacement: target.code_rangee,
+          item_type: nextRow.nom_produit,
+          code_lot: nextRow.code_lot,
+          new_nbre_p: nextRow.nbre_de_p,
+          new_ajout: nextRow.ajout_pieces,
+        });
+        if (res.ok) {
+          setSheetsStatus('connected');
+          showToast('Enregistré sur Google Sheets · actualisation…');
+          void syncFromSheets(undefined, true);
+        } else {
+          setSheetsError(res.error || 'Échec de synchronisation.');
+          showToast(res.error || 'Sauvé localement · erreur Sheets');
+        }
+      } else {
+        showToast('Rangée enregistrée');
+      }
+    },
+    [inventory, pushLog, recomputeFloorKpis, session, sheetsUrl, showToast, syncFromSheets]
+  );
+
+  const emptyInventoryRow = useCallback(
+    async (id: string) => {
+      const target = inventory.find((r) => r.id === id);
+      if (!target) return;
+
+      const delta = -target.qte_total;
+      const updated: InventoryRow = {
+        ...target,
+        nbre_de_p: 0,
+        ajout_pieces: 0,
+        qte_total: 0,
+        updatedAt: new Date().toISOString(),
+        updatedBy: session?.username || 'UTILISATEUR',
+      };
+
+      const nextInventory = inventory.map((r) => (r.id === id ? updated : r));
+      setInventory(nextInventory);
+      recomputeFloorKpis(nextInventory);
+
+      pushLog({
+        action: 'VIDE',
+        nom_produit: target.nom_produit,
+        entrepot: target.entrepot,
+        zone: target.zone,
+        code_rangee: target.code_rangee,
+        code_lot: target.code_lot,
+        delta_unites: delta,
+        details: 'Emplacement vidé (0 unité)',
+      });
+      setLastSyncAt(new Date().toISOString());
+
+      if (target.tab_name && target.row_num !== undefined) {
+        const res = await postGoogleSheetsStockUpdate(sheetsUrl, {
+          type: 'update_stock',
+          tab_name: target.tab_name,
+          row_num: target.row_num,
+          emp_col_1based: target.emp_col_1based ?? 1,
+          worker: session?.username || 'UTILISATEUR',
+          warehouse: target.entrepot,
+          floor: target.etage,
+          emplacement: target.code_rangee,
+          item_type: target.nom_produit,
+          code_lot: target.code_lot,
+          new_nbre_p: 0,
+          new_ajout: 0,
+        });
+        if (res.ok) {
+          showToast('Emplacement vidé sur Google Sheets · actualisation…');
+          void syncFromSheets(undefined, true);
+        } else {
+          setSheetsError(res.error || 'Échec de synchronisation.');
+          showToast(res.error || 'Vidé localement · erreur Sheets');
+        }
+      } else {
+        showToast('Emplacement vidé (0)');
+      }
+    },
+    [inventory, pushLog, recomputeFloorKpis, session, sheetsUrl, showToast, syncFromSheets]
+  );
+
+  const addInventoryRow = useCallback(
+    (input: AddRowInput) => {
+      const qteTotal = computeTotal(input.qte_par_palette, input.nbre_de_p, input.ajout_pieces);
+      const row: InventoryRow = {
+        id: makeId('inv'),
+        entrepot: input.entrepot.trim().toUpperCase(),
+        etage: input.etage.trim() || 'Étage 1',
+        zone: input.zone.trim().toUpperCase() || 'Z.H',
+        code_rangee: input.code_rangee.trim().toUpperCase() || 'R-01',
+        nom_produit: input.nom_produit.trim().toUpperCase(),
+        code_lot: padCodeLot(input.code_lot),
+        capacite_max: Math.max(1, Math.round(input.capacite_max)),
+        qte_par_palette: Math.max(0, Math.round(input.qte_par_palette)),
+        nbre_de_p: Math.max(0, Math.round(input.nbre_de_p)),
+        ajout_pieces: Math.max(0, Math.round(input.ajout_pieces)),
+        qte_total: qteTotal,
+        updatedAt: new Date().toISOString(),
+        updatedBy: session?.username || 'UTILISATEUR',
+      };
+      setInventory((prev) => [row, ...prev]);
+      pushLog({
+        action: 'AJOUT',
+        nom_produit: row.nom_produit,
+        entrepot: row.entrepot,
+        zone: row.zone,
+        code_rangee: row.code_rangee,
+        code_lot: row.code_lot,
+        delta_unites: row.qte_total,
+        details: `Nouvelle rangée créée (${row.etage})`,
+      });
+      setLastSyncAt(new Date().toISOString());
+      showToast(`Rangée ${row.code_rangee} ajoutée`);
+    },
+    [pushLog, session, showToast]
+  );
+
+  const importInventoryRows = useCallback(
+    (rows: InventoryRow[], mode: 'replace' | 'merge', fileName: string) => {
+      if (rows.length === 0) return;
+
+      // Ensure any new warehouses & floor counts referenced by the Excel exist
+      setWarehouses((prevWh) => {
+        const map = new Map(prevWh.map((w) => [normalizeText(w.name), { ...w }]));
+        for (const r of rows) {
+          const whKey = normalizeText(r.entrepot);
+          const floorNum = parseInt(r.etage.replace(/\D/g, ''), 10) || 1;
+          const existing = map.get(whKey);
+          if (existing) {
+            existing.floors = Math.min(4, Math.max(existing.floors, floorNum));
+          } else {
+            map.set(whKey, {
+              id: makeId('wh'),
+              name: r.entrepot.toUpperCase(),
+              floors: Math.min(4, Math.max(1, floorNum)),
+              description: `Importé depuis ${fileName}`,
+              createdAt: new Date().toISOString(),
+            });
+          }
+        }
+        return Array.from(map.values());
+      });
+
+      setInventory((prev) => (mode === 'replace' ? rows : [...rows, ...prev]));
+      pushLog({
+        action: 'IMPORT',
+        nom_produit: fileName,
+        details: `${rows.length} rangées ${mode === 'replace' ? 'remplacées' : 'ajoutées'} depuis Excel`,
+      });
+      setLastSyncAt(new Date().toISOString());
+      showToast(`${rows.length} rangées importées`);
+    },
+    [pushLog, showToast]
+  );
+
+  const addWarehouse = useCallback(
+    (name: string, floors: number, description?: string): { ok: boolean; error?: string } => {
+      const cleanName = name.trim().toUpperCase();
+      if (!cleanName) {
+        return { ok: false, error: "Saisissez le nom de l'entrepôt." };
+      }
+      if (warehouses.some((w) => normalizeText(w.name) === normalizeText(cleanName))) {
+        return { ok: false, error: 'Cet entrepôt existe déjà.' };
+      }
+      const clampedFloors = Math.min(4, Math.max(1, Math.round(floors)));
+      const wh: Warehouse = {
+        id: makeId('wh'),
+        name: cleanName,
+        floors: clampedFloors,
+        description: description?.trim() || undefined,
+        createdAt: new Date().toISOString(),
+      };
+      setWarehouses((prev) => [...prev, wh]);
+      pushLog({
+        action: 'ENTREPOT',
+        nom_produit: cleanName,
+        details: `Entrepôt créé (${clampedFloors} Étage${clampedFloors > 1 ? 's' : ''})`,
+      });
+      setLastSyncAt(new Date().toISOString());
+      showToast(`Entrepôt ${cleanName} créé`);
+      return { ok: true };
+    },
+    [warehouses, pushLog, showToast]
+  );
+
+  const addFloorToWarehouse = useCallback(
+    (warehouseId: string) => {
+      setWarehouses((prev) =>
+        prev.map((w) => {
+          if (w.id !== warehouseId) return w;
+          if (w.floors >= 4) return w;
+          const nextFloors = w.floors + 1;
+          pushLog({
+            action: 'ENTREPOT',
+            nom_produit: w.name,
+            details: `Étage ${nextFloors} ajouté`,
+          });
+          showToast(`Étage ${nextFloors} ajouté à ${w.name}`);
+          return { ...w, floors: nextFloors };
+        })
+      );
+      setLastSyncAt(new Date().toISOString());
+    },
+    [pushLog, showToast]
+  );
+
+  const createProductionOrder = useCallback(
+    (destination: string, items: Omit<ProductionLineItem, 'id'>[]) => {
+      const cleanDest = destination.trim();
+      const validItems = items
+        .filter((it) => it.nom_produit.trim())
+        .map((it) => ({
+          ...it,
+          id: makeId('li'),
+          nom_produit: it.nom_produit.trim().toUpperCase(),
+        }));
+      if (!cleanDest || validItems.length === 0) return;
+
+      const order: ProductionRequest = {
+        id: makeId('ord'),
+        destination: cleanDest,
+        items: validItems,
+        status: 'en_cours',
+        createdBy: session?.username || 'ADMIN',
+        createdAt: new Date().toISOString(),
+      };
+      setOrders((prev) => [order, ...prev]);
+      pushLog({
+        action: 'COMMANDE',
+        nom_produit: `${validItems.length} article${validItems.length > 1 ? 's' : ''}`,
+        details: `Nouvelle commande : ${cleanDest}`,
+      });
+      showToast('Commande production créée');
+    },
+    [pushLog, session, showToast]
+  );
+
+  const markOrderDone = useCallback(
+    (orderId: string) => {
+      setOrders((prev) =>
+        prev.map((o) => {
+          if (o.id !== orderId) return o;
+          pushLog({
+            action: 'COMMANDE',
+            nom_produit: o.items[0]?.nom_produit || 'COMMANDE',
+            details: `Commande "${o.destination}" marquée Terminé`,
+          });
+          return {
+            ...o,
+            status: 'termine',
+            completedAt: new Date().toISOString(),
+            completedBy: session?.username || 'ADMIN',
+          };
+        })
+      );
+      showToast('Commande marquée Terminé');
+    },
+    [pushLog, session, showToast]
+  );
+
+  const createUserAccount = useCallback(
+    async (
+      username: string,
+      password: string,
+      role: UserRole
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const cleanName = username.trim().toUpperCase();
+      if (!cleanName) {
+        return { ok: false, error: "Saisissez le nom d'utilisateur." };
+      }
+      if (password.length < 6) {
+        return { ok: false, error: 'Le mot de passe doit contenir au moins 6 caractères.' };
+      }
+      const email = resolveEmailFromUsername(cleanName);
+      if (
+        users.some(
+          (u) =>
+            u.email.toLowerCase() === email.toLowerCase() ||
+            normalizeText(u.username) === normalizeText(cleanName)
+        )
+      ) {
+        return { ok: false, error: 'Un compte avec ce nom existe déjà.' };
+      }
+      const passwordHash = await hashPassword(password);
+      const newUser: AppUser = {
+        id: makeId('usr'),
+        username: cleanName,
+        email,
+        role,
+        passwordHash,
+        createdAt: new Date().toISOString(),
+      };
+      setUsers((prev) => [...prev, newUser]);
+      pushLog({
+        action: 'UTILISATEUR',
+        nom_produit: cleanName,
+        details: `Compte créé (${role === 'admin' ? 'Admin' : 'User'})`,
+      });
+      showToast(`Compte ${cleanName} créé`);
+      return { ok: true };
+    },
+    [users, pushLog, showToast]
+  );
+
+  const deleteUserAccount = useCallback(
+    (userId: string) => {
+      const target = users.find((u) => u.id === userId);
+      if (!target || target.isPrimary) return;
+      setUsers((prev) => prev.filter((u) => u.id !== userId));
+      pushLog({
+        action: 'UTILISATEUR',
+        nom_produit: target.username,
+        details: 'Compte supprimé',
+      });
+      showToast(`Compte ${target.username} supprimé`);
+    },
+    [users, pushLog, showToast]
+  );
+
+  const recordExportHistory = useCallback(
+    (rowCount: number) => {
+      pushLog({
+        action: 'EXPORT',
+        nom_produit: 'Export Excel (.xlsx)',
+        details: `${rowCount} rangées exportées`,
+      });
+      showToast(`Excel exporté (${rowCount} rangées)`);
+    },
+    [pushLog, showToast]
+  );
+
+  const value = useMemo<WarehouseContextValue>(
+    () => ({
+      ready,
+      session,
+      users,
+      warehouses,
+      inventory,
+      orders,
+      history,
+      isOnline,
+      lastSyncAt,
+      sheetsUrl,
+      sheetsStatus,
+      sheetsError,
+      syncFromSheets,
+      toastMessage,
+      clearToast,
+      showToast,
+      login,
+      logout,
+      refreshData,
+      updateInventoryRow,
+      emptyInventoryRow,
+      addInventoryRow,
+      importInventoryRows,
+      addWarehouse,
+      addFloorToWarehouse,
+      createProductionOrder,
+      markOrderDone,
+      createUserAccount,
+      deleteUserAccount,
+      recordExportHistory,
+    }),
+    [
+      ready,
+      session,
+      users,
+      warehouses,
+      inventory,
+      orders,
+      history,
+      isOnline,
+      lastSyncAt,
+      sheetsUrl,
+      sheetsStatus,
+      sheetsError,
+      syncFromSheets,
+      toastMessage,
+      clearToast,
+      showToast,
+      login,
+      logout,
+      refreshData,
+      updateInventoryRow,
+      emptyInventoryRow,
+      addInventoryRow,
+      importInventoryRows,
+      addWarehouse,
+      addFloorToWarehouse,
+      createProductionOrder,
+      markOrderDone,
+      createUserAccount,
+      deleteUserAccount,
+      recordExportHistory,
+    ]
+  );
+
+  return <WarehouseContext.Provider value={value}>{children}</WarehouseContext.Provider>;
+}
+
+export function useWarehouse(): WarehouseContextValue {
+  const ctx = useContext(WarehouseContext);
+  if (!ctx) throw new Error('useWarehouse must be used within WarehouseProvider');
+  return ctx;
+}

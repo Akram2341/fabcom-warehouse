@@ -1,0 +1,6 @@
+{
+  "name": "FABCOM — Gestion de Stock",
+  "description": "Application de gestion de stock batterie en entrepôt avec thème Blueprint CAD, détection automatique des icônes 3D, tri FIFO JJMMAA, carte interactive MMPC.ASSEMBLAGE et import/export Excel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

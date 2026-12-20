@@ -1,0 +1,435 @@
+import type {
+  AuditAction,
+  HistoryLogEntry,
+  InventoryRow,
+  MapGridInputCell,
+  UpdateStockPayload,
+  Warehouse,
+  WarehouseFloor,
+} from '../types/warehouse';
+import { computeTotal, makeId, normalizeText, padCodeLot, parseEmplacement } from './warehouseLogic';
+
+export const DEFAULT_SHEETS_WEB_APP_URL =
+  'https://script.google.com/macros/s/AKfycbwBfM867kG7Osn1Ihb7bivRlVhOqakjAbxEWNe4uKXcI641js6QOnQWKMC7vCIPgOjXqA/exec';
+
+export interface SheetsFetchResult {
+  warehouses: Warehouse[];
+  inventory: InventoryRow[];
+  history: HistoryLogEntry[];
+}
+
+export class SheetsApiError extends Error {
+  code: 'AUTH_REQUIRED' | 'NETWORK' | 'INVALID_RESPONSE';
+  constructor(code: 'AUTH_REQUIRED' | 'NETWORK' | 'INVALID_RESPONSE', message: string) {
+    super(message);
+    this.name = 'SheetsApiError';
+    this.code = code;
+  }
+}
+
+export function sanitizeHttpUrl(raw?: string | null): string | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function toNumber(val: unknown, fallback = 0): number {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const cleaned = val.replace(/\s+/g, '').replace(',', '.');
+    if (cleaned === '') return fallback;
+    const num = Number(cleaned);
+    if (Number.isFinite(num)) return num;
+  }
+  return fallback;
+}
+
+function hasValue(val: unknown): boolean {
+  if (val === null || val === undefined) return false;
+  if (typeof val === 'string' && val.trim() === '') return false;
+  return true;
+}
+
+function pickCapacity(s: Record<string, unknown>): number {
+  const candidates = [
+    s.capacite_max,
+    s.max_capacity,
+    s.capacity,
+    s.capacite,
+    s.max_p,
+    s.cap_max,
+    s.row_capacity,
+    s.col_ab,
+    s.ab,
+  ];
+  for (const val of candidates) {
+    if (hasValue(val)) {
+      const n = toNumber(val, NaN);
+      if (Number.isFinite(n) && n >= 0) return n;
+    }
+  }
+  // Case-insensitive fallback scan in case sheet headers vary slightly
+  for (const [key, val] of Object.entries(s)) {
+    if (/capacit|max_cap|^capacity$|^col_ab$|^ab$/i.test(key) && hasValue(val)) {
+      const n = toNumber(val, NaN);
+      if (Number.isFinite(n) && n >= 0) return n;
+    }
+  }
+  return 0;
+}
+
+function toStringVal(val: unknown, fallback = ''): string {
+  if (val === null || val === undefined) return fallback;
+  return String(val).trim();
+}
+
+function normalizeAction(raw: string): AuditAction {
+  const norm = normalizeText(raw);
+  if (norm.includes('VIDE')) return 'VIDE';
+  if (norm.includes('IMPORT')) return 'IMPORT';
+  if (norm.includes('EXPORT')) return 'EXPORT';
+  if (norm.includes('AJOUT') || norm.includes('CREATE')) return 'AJOUT';
+  if (norm.includes('COMMANDE')) return 'COMMANDE';
+  if (norm.includes('ENTREPOT')) return 'ENTREPOT';
+  if (norm.includes('USER') || norm.includes('UTILISATEUR')) return 'UTILISATEUR';
+  return 'MODIFICATION';
+}
+
+export async function fetchGoogleSheetsData(url: string): Promise<SheetsFetchResult> {
+  let response: Response;
+  try {
+    response = await fetch(url, { redirect: 'follow' });
+  } catch (err) {
+    console.error('[Google Sheets GET] Network/CORS error:', err, { url });
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new SheetsApiError(
+      'NETWORK',
+      `Impossible de joindre Google Sheets (${detail}).`
+    );
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  const text = await response.text();
+
+  if (!response.ok) {
+    console.error('[Google Sheets GET] HTTP error:', {
+      status: response.status,
+      statusText: response.statusText,
+      url: response.url,
+      contentType,
+      bodyPreview: text.slice(0, 300),
+    });
+    throw new SheetsApiError(
+      'NETWORK',
+      `Erreur HTTP ${response.status} depuis Google Sheets.`
+    );
+  }
+
+  // Google Apps Script redirects to Google Sign-In HTML if "Who has access" is not "Anyone"
+  if (
+    contentType.includes('text/html') ||
+    text.trimStart().startsWith('<!doctype') ||
+    text.trimStart().startsWith('<html') ||
+    text.includes('accounts.google.com')
+  ) {
+    console.error('[Google Sheets GET] Received HTML / Sign-In redirect instead of JSON:', {
+      status: response.status,
+      finalUrl: response.url,
+      contentType,
+      bodyPreview: text.slice(0, 300),
+    });
+    throw new SheetsApiError(
+      'AUTH_REQUIRED',
+      "Le script Google redirige vers la connexion Google. Dans Apps Script : Déployer → Gérer les déploiements → Qui a accès : Tout le monde (Anyone)."
+    );
+  }
+
+  let data: Record<string, unknown>;
+  try {
+    data = JSON.parse(text) as Record<string, unknown>;
+  } catch (err) {
+    console.error('[Google Sheets GET] Invalid JSON response:', err, {
+      contentType,
+      bodyPreview: text.slice(0, 300),
+    });
+    throw new SheetsApiError(
+      'INVALID_RESPONSE',
+      'La réponse de Google Sheets ne contient pas un JSON valide.'
+    );
+  }
+
+  const rawWarehouses = Array.isArray(data.warehouses) ? data.warehouses : [];
+  const rawStock = Array.isArray(data.stock) ? data.stock : [];
+  const rawHistory = Array.isArray(data.history) ? data.history : [];
+
+  const nowIso = new Date().toISOString();
+
+  // Map tab_name -> { warehouse, floor } for linking stock items reliably
+  const tabLookup = new Map<string, { warehouse: string; floor: string }>();
+
+  const warehouses: Warehouse[] = rawWarehouses
+    .map((w) => {
+      const wObj = (w || {}) as Record<string, unknown>;
+      const name = toStringVal(wObj.name || wObj.warehouse || wObj.entrepot).toUpperCase();
+      if (!name) return null;
+
+      const rawFloors = Array.isArray(wObj.floors) ? wObj.floors : [];
+      const floorList: WarehouseFloor[] = rawFloors.map((f, idx) => {
+        const fObj = (f || {}) as Record<string, unknown>;
+        const tabName = toStringVal(fObj.tab_name || fObj.tabName || fObj.sheet, `${name}_${idx + 1}`);
+        // Preserve empty string "" for single-floor warehouses (e.g. ZAKOURA)
+        const hasFloorKey = 'floor_name' in fObj || 'floorName' in fObj || 'floor' in fObj;
+        const floorName = hasFloorKey
+          ? toStringVal(fObj.floor_name ?? fObj.floorName ?? fObj.floor, '')
+          : `Étage ${idx + 1}`;
+        const mapUrl = sanitizeHttpUrl(toStringVal(fObj.map_url || fObj.mapUrl));
+        const sommeCouv = toNumber(fObj.somme_couv ?? fObj.sommeCouv, 0);
+        const sommeBac = toNumber(fObj.somme_bac ?? fObj.sommeBac, 0);
+
+        const rawZones = Array.isArray(fObj.zones) ? fObj.zones : [];
+        const zones: string[] = rawZones
+          .map((z) => {
+            if (typeof z === 'string') return z.trim();
+            if (z && typeof z === 'object') {
+              const zo = z as Record<string, unknown>;
+              return toStringVal(zo.name || zo.label || zo.zone || zo.id);
+            }
+            return '';
+          })
+          .filter(Boolean);
+
+        const rawGrid = Array.isArray(fObj.map_grid) ? fObj.map_grid : undefined;
+        const mapGrid: MapGridInputCell[][] | undefined = rawGrid
+          ? rawGrid.map((row) => (Array.isArray(row) ? (row as MapGridInputCell[]) : []))
+          : undefined;
+
+        tabLookup.set(normalizeText(tabName), { warehouse: name, floor: floorName });
+
+        return {
+          tab_name: tabName,
+          floor_name: floorName,
+          zones: zones.length > 0 ? zones : undefined,
+          map_grid: mapGrid,
+          map_url: mapUrl,
+          somme_couv: sommeCouv,
+          somme_bac: sommeBac,
+        };
+      });
+
+      const wh: Warehouse = {
+        id: `wh_gs_${normalizeText(name).replace(/[^A-Z0-9]+/g, '_').toLowerCase()}`,
+        name,
+        floors: Math.max(1, floorList.length),
+        floorList,
+        description: 'Synchronisé avec Google Sheets',
+        createdAt: nowIso,
+      };
+      return wh;
+    })
+    .filter((x): x is Warehouse => x !== null);
+
+  const inventory: InventoryRow[] = rawStock
+    .map((item, idx) => {
+      const s = (item || {}) as Record<string, unknown>;
+      const tabName = toStringVal(s.tab_name || s.tabName || s.sheet);
+      const tabInfo = tabName ? tabLookup.get(normalizeText(tabName)) : undefined;
+
+      const entrepot = toStringVal(
+        s.warehouse || s.entrepot || tabInfo?.warehouse,
+        warehouses[0]?.name || 'ASSEMBLAGE'
+      ).toUpperCase();
+
+      const hasFloorProp = 'floor' in s || 'floor_name' in s || 'etage' in s;
+      const etage = hasFloorProp
+        ? toStringVal(s.floor ?? s.floor_name ?? s.etage, tabInfo?.floor ?? '')
+        : (tabInfo?.floor ?? '');
+
+      const emplacement = toStringVal(
+        s.emplacement || s.code_rangee || s.rangee || s.location,
+        `R-${String(idx + 1).padStart(2, '0')}`
+      );
+
+      const typeLabel = toStringVal(
+        s.type || s.item_type || s.nom_produit || s.produit,
+        'ARTICLE'
+      );
+
+      const codeLot = padCodeLot(toStringVal(s.code_lot || s.lot));
+      const qteP = Math.max(0, toNumber(s.qte_p ?? s.qte_par_palette, 0));
+      const nbreP = Math.max(0, toNumber(s.nbre_p ?? s.nbre_de_p, 0));
+      const ajout = Math.max(0, toNumber(s.ajout ?? s.ajout_pieces, 0));
+      const qteTotalRaw = s.qte_total ?? s.total;
+      const qteTotal =
+        qteTotalRaw !== undefined && qteTotalRaw !== ''
+          ? toNumber(qteTotalRaw, computeTotal(qteP, nbreP, ajout))
+          : computeTotal(qteP, nbreP, ajout);
+
+      const capaciteMax = Math.max(0, pickCapacity(s));
+      const rowNum = s.row_num !== undefined ? toNumber(s.row_num, idx + 2) : undefined;
+      const empColRaw = s.emp_col_1based ?? s.emp_col ?? s.col_1based;
+      const empCol1Based = empColRaw !== undefined && empColRaw !== '' ? toNumber(empColRaw, 1) : undefined;
+      const note = toStringVal(s.note || s.remarque || s.observation) || undefined;
+      const parsedEmp = parseEmplacement(emplacement, toStringVal(s.zone));
+      const rawZone = toStringVal(s.zone);
+      const finalZone = rawZone ? rawZone.toUpperCase() : parsedEmp.mainZone;
+      const rawZoneRow = toStringVal(s.zone_row || s.row_label || s.sub_rack);
+      const finalZoneRow = rawZoneRow || (parsedEmp.subRack ? `Row ${parsedEmp.subRack}` : undefined);
+
+      return {
+        id:
+          tabName && rowNum !== undefined
+            ? `gs_${tabName}_r${rowNum}_c${empCol1Based ?? 0}`
+            : `gs_row_${idx}_${makeId('i')}`,
+        entrepot,
+        etage,
+        zone: finalZone,
+        zone_row: finalZoneRow,
+        sub_rack: parsedEmp.subRack || rawZoneRow || undefined,
+        code_rangee: emplacement.toUpperCase(),
+        nom_produit: typeLabel.toUpperCase(),
+        code_lot: codeLot,
+        capacite_max: capaciteMax,
+        qte_par_palette: qteP,
+        nbre_de_p: nbreP,
+        ajout_pieces: ajout,
+        qte_total: qteTotal,
+        note,
+        tab_name: tabName || undefined,
+        row_num: rowNum,
+        emp_col_1based: empCol1Based,
+        updatedAt: nowIso,
+        updatedBy: toStringVal(s.worker || s.updated_by, 'Google Sheets'),
+      };
+    })
+    .filter((r) => Boolean(r.nom_produit) || Boolean(r.code_rangee));
+
+  const history: HistoryLogEntry[] = rawHistory
+    .map((h, idx) => {
+      const hObj = (h || {}) as Record<string, unknown>;
+      const rawAction = toStringVal(hObj.action || hObj.type || 'MODIFICATION');
+      const timestampRaw = toStringVal(hObj.timestamp || hObj.date || hObj.time);
+      const parsedDate = timestampRaw ? new Date(timestampRaw) : null;
+      const iso = parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : nowIso;
+
+      const newNbreP = hObj.new_nbre_p ?? hObj.nbre_p;
+      const newAjout = hObj.new_ajout ?? hObj.ajout;
+      const detailsParts: string[] = [];
+      if (toStringVal(hObj.details || hObj.note || hObj.message)) {
+        detailsParts.push(toStringVal(hObj.details || hObj.note || hObj.message));
+      } else if (newNbreP !== undefined || newAjout !== undefined) {
+        detailsParts.push(`Palettes : ${newNbreP ?? '—'} · Ajout : ${newAjout ?? '—'}`);
+      }
+      if (toStringVal(hObj.floor)) detailsParts.push(toStringVal(hObj.floor));
+
+      return {
+        id: `gs_hist_${idx}_${makeId('h')}`,
+        action: normalizeAction(rawAction),
+        nom_produit: toStringVal(hObj.item_type || hObj.type_produit || hObj.nom_produit || hObj.produit || 'STOCK'),
+        entrepot: toStringVal(hObj.warehouse || hObj.entrepot) || undefined,
+        zone: toStringVal(hObj.zone) || undefined,
+        code_rangee: toStringVal(hObj.emplacement || hObj.code_rangee) || undefined,
+        code_lot: toStringVal(hObj.code_lot || hObj.lot) || undefined,
+        delta_unites:
+          hObj.delta !== undefined
+            ? toNumber(hObj.delta, 0)
+            : hObj.delta_unites !== undefined
+              ? toNumber(hObj.delta_unites, 0)
+              : undefined,
+        details: detailsParts.join(' · ') || undefined,
+        user: toStringVal(hObj.worker || hObj.user, 'Opérateur'),
+        timestamp: iso,
+      };
+    })
+    .reverse();
+
+  if (rawStock.length > 0) {
+    const sample = (rawStock[0] || {}) as Record<string, unknown>;
+    const withCap = inventory.filter((r) => r.capacite_max > 0).length;
+    console.debug('[Google Sheets GET] Parsed stock capacity summary:', {
+      totalRows: inventory.length,
+      rowsWithCapacity: withCap,
+      sampleKeys: Object.keys(sample),
+      sampleCapaciteMax: sample.capacite_max,
+      sampleMaxCapacity: sample.max_capacity,
+      sampleCapacity: sample.capacity,
+    });
+  }
+
+  return { warehouses, inventory, history };
+}
+
+export async function postGoogleSheetsStockUpdate(
+  url: string,
+  payload: UpdateStockPayload
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    const text = await response.text();
+
+    if (
+      contentType.includes('text/html') &&
+      text.includes('accounts.google.com')
+    ) {
+      console.error('[Google Sheets POST] Redirected to Google Sign-In:', {
+        status: response.status,
+        finalUrl: response.url,
+        contentType,
+        bodyPreview: text.slice(0, 300),
+      });
+      return {
+        ok: false,
+        error: "Google Apps Script exige l'accès « Tout le monde (Anyone) » pour enregistrer.",
+      };
+    }
+
+    if (!response.ok) {
+      console.error('[Google Sheets POST] HTTP error:', {
+        status: response.status,
+        statusText: response.statusText,
+        contentType,
+        bodyPreview: text.slice(0, 300),
+      });
+      return { ok: false, error: `Erreur serveur Google Sheets (${response.status}).` };
+    }
+
+    if (text.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        if (parsed.status === 'error' || parsed.ok === false || parsed.success === false) {
+          console.error('[Google Sheets POST] Script returned error JSON:', parsed);
+          return {
+            ok: false,
+            error: toStringVal(parsed.message || parsed.error, 'Mise à jour refusée par Google Sheets.'),
+          };
+        }
+      } catch (parseErr) {
+        console.error('[Google Sheets POST] Could not parse JSON response:', parseErr, text.slice(0, 300));
+      }
+    }
+
+    return { ok: true };
+  } catch (err) {
+    console.error('[Google Sheets POST] Network/CORS error:', err, { url, payload });
+    const detail = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      error: `Impossible d'envoyer la modification vers Google Sheets (${detail}).`,
+    };
+  }
+}
