@@ -136,7 +136,7 @@ export function AppShell({ activeScreen, onNavigate, children }: AppShellProps) 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 w-full">
         {/* Global Top AppBar */}
-        <header className="sticky top-0 z-30 pt-[max(32px,env(safe-area-inset-top))] lg:pt-0 pl-safe pr-safe bg-[#060E1D]/95 backdrop-blur-md border-b border-sky-400/20">
+        <header className="sticky top-0 z-30 pt-8 lg:pt-0 pl-safe pr-safe bg-[#060E1D]/95 backdrop-blur-md border-b border-sky-400/20">
           <div className="h-14 px-3 sm:px-6 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <h1 className="cad-blueprint-title text-base sm:text-lg font-semibold text-white truncate whitespace-nowrap">
@@ -188,14 +188,14 @@ export function AppShell({ activeScreen, onNavigate, children }: AppShellProps) 
         </header>
 
         {/* Scrollable Content */}
-        <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-[max(8rem,calc(4.5rem+env(safe-area-inset-bottom,0px)))] lg:pb-8">
+        <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-36 lg:pb-8">
           {children}
         </main>
 
         {/* Mobile Bottom Tab Bar */}
         <nav
           aria-label="Navigation rapide mobile"
-          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 pb-[max(48px,env(safe-area-inset-bottom))] pl-safe pr-safe bg-[#060E1D]/95 backdrop-blur-md border-t border-sky-400/20"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 pb-14 pl-safe pr-safe bg-[#060E1D]/95 backdrop-blur-md border-t border-sky-400/20"
         >
           <div className="h-14 grid grid-cols-4">
             {mobileBottomItems.map((item) => {
@@ -226,7 +226,7 @@ export function AppShell({ activeScreen, onNavigate, children }: AppShellProps) 
             className="absolute inset-0 bg-[#02060E]/70 backdrop-blur-xs"
             onClick={() => setDrawerOpen(false)}
           />
-          <aside className="relative z-10 w-[min(320px,86vw)] h-full bg-[#060E1D] border-l border-sky-400/40 shadow-[-12px_0_40px_rgba(0,0,0,0.6)] flex flex-col pt-[max(32px,env(safe-area-inset-top))] pb-[max(48px,env(safe-area-inset-bottom))] px-5 pr-[calc(1.25rem+env(safe-area-inset-right,0px))] animate-drawer-right">
+          <aside className="relative z-10 w-[min(320px,86vw)] h-full bg-[#060E1D] border-l border-sky-400/40 shadow-[-12px_0_40px_rgba(0,0,0,0.6)] flex flex-col pt-8 pb-14 px-5 pr-[calc(1.25rem+env(safe-area-inset-right,0px))] animate-drawer-right">
             <div className="flex items-start justify-between gap-2 pb-4 border-b border-sky-400/20">
               <div>
                 <div className="cad-blueprint-title text-2xl font-bold tracking-[0.12em] text-sky-300">
@@ -316,7 +316,7 @@ export function AppShell({ activeScreen, onNavigate, children }: AppShellProps) 
 
       {/* Toast Feedback */}
       {toastMessage && (
-        <div className="fixed bottom-[calc(4.5rem+max(48px,env(safe-area-inset-bottom,0px)))] lg:bottom-6 right-4 z-50 animate-sheet-up">
+        <div className="fixed bottom-32 lg:bottom-6 right-4 z-50 animate-sheet-up">
           <div className="cad-card-cyan rounded-xl px-4 py-2.5 flex items-center gap-3 text-sm text-sky-100 shadow-xl">
             <span>{toastMessage}</span>
             <button
