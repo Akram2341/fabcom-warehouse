@@ -1,0 +1,52 @@
+Create a complete, modern dark-mode Flutter Android application (French UI) connected to Supabase for warehouse battery stock management ("Gestion Stock Entrepôt") with these exact specifications:
+
+1. LOGIN SCREEN (Simple Name + Password):
+   - Two large fields: "Nom d'utilisateur" and "Mot de passe" (with a show/hide eye icon toggle), plus a big "Se connecter" button. No demo user shortcuts shown.
+   - Maps user display names to internal emails (e.g., "AKRAM MAZZAL" / "AKRAM MZZAL" -> "akramakrnu@gmail.com" with initial password "amin.amin", and any other name -> "name@stock.local").
+   - Automatically detects Admin vs. User role from the Supabase `user_roles` table.
+
+2. HEADER & 3-DOTS (⋮) SLIDE-OVER DRAWER NAVIGATION:
+   - Top AppBar shows current screen title, green "En ligne" live status dot, user name, refresh button, logout button, and a 3-dots (⋮) button that opens a right-side slide-over Drawer.
+   - Drawer lists:
+     1) Home
+     2) Entrepôts
+     3) Emplacements
+     4) Recherche
+     5) Paramètres
+     6) Historique & Export Excel
+     7) Utilisateurs (VISIBLE ONLY TO ADMINS)
+
+3. SCREEN 1 — HOME:
+   - Multi-Item Production Requests ("Commandes Production"): Admin creates orders with a destination title and multiple product lines; workers tap any individual product line ("Chercher →") to jump directly to Recherche with that product name pre-filled; Admin marks completed orders "Terminé (Done)".
+   - Alerts cards: count of "Emplacements Vides" (qte_total == 0) and "Rangées en Surplus" (nbre_de_p > capacite_max).
+   - Product family total counters: "BAC L3 (Tous)", "BAC L2 GRIS", "COUV L4 NOIRE STD S/Q", "COUV L4 NOIRE STD A/Q".
+
+4. SCREEN 2 — ENTREPÔTS (Floors & Visual Map):
+   - Lists warehouse cards from `warehouses` table (ASSEMBLAGE, ZAKOURA, DÉPÔT A, PUNCHING, LIQATTI).
+   - Multi-floor drill-down ("Étage 1", "Étage 2", etc.).
+   - For "ASSEMBLAGE" -> "Étage 1", displays an interactive modern dark-mode map of "MMPC.ASSEMBLAGE" with clickable zone blocks (Z.G, Z.H, Z.E, Z.F, Z.B, Z.C, Z.D, ZA RECEPTION) that highlight and filter the rows below.
+
+5. SCREEN 3 — EMPLACEMENTS (Capacity & Consolidation):
+   - Search bar + 3 filter chips ("Toutes" | "Surplus" | "Même lot").
+   - Smart consolidation cards ("Places Disponibles") automatically grouping identical Product Name + Batch Number pairs across warehouses and listing ALL locations with free capacity (without manual transfer buttons).
+   - Full-width row cards showing current/max pallets, occupation progress bar, and yellow "EMPLACEMENT VIDE" badge when total is 0.
+
+6. SCREEN 4 — RECHERCHE (Smart Synonym Search, Scoped DDMMYY FIFO #1 & Full Modifier):
+   - Order-independent multi-keyword search with built-in French warehouse synonyms: GR=GRIS, NE=NOIR/NOIRE, BL=BLEU/BLUE/BLANC, FB=FABCOM, NT=NEW TECH, OEIL=A/ŒIL, plus Warehouse filter dropdown ("Tous les entrepôts" or specific warehouse).
+   - Parses `code_lot` in DDMMYY (Day-Month-Year) format, sorting oldest batch strictly to the #1 top spot with a bright yellow "FIFO #1" badge (excluding 0-quantity rows).
+   - Tapping "Modifier" opens a full bottom-sheet editor with: Nom du produit (editable to replace item when empty), Code Lot (JJMMAA), Qté par palette, Nombre palettes, Ajout pièces, Capacité max rangée, live auto-calculated Qté totale ((qté/p * Nbre P) + Ajout), "Vider (0)" button, and "Enregistrer".
+
+7. SCREEN 5 — PARAMÈTRES:
+   - Create new warehouses with initial floor count (1 to 4 Étages).
+   - Add new rows with: Entrepôt, Étage, Code rangée, Nom du produit (with auto-complete chips from existing products), Code Lot (JJMMAA), Capacité max rangée, Qté par palette, Nombre palettes, and Ajout pièces.
+   - List of configured warehouses with a "+ Étage" button on every card (e.g., LIQATTI) to add Étage 2, Étage 3, Étage 4 anytime.
+
+8. SCREEN 6 — HISTORIQUE & EXPORT EXCEL:
+   - Displays live audit logs from `history_log` and includes a 1-click "Exporter Tout le Stock en Excel (.xlsx)" button using the `excel` and `share_plus` packages.
+
+9. SCREEN 7 — UTILISATEURS (Admin Only):
+   - Create new accounts with Name, Password (min 6 chars), and Role ("User" or "Admin"), plus a delete button for non-primary accounts.
+
+10. SUPABASE REALTIME & APK BUILD:
+    - Subscribe to Postgres changes on `inventory`, `warehouses`, and `production_requests` so all phones update automatically in real time.
+    - Configure `pubspec.yaml` with `supabase_flutter`, `excel`, `path_provider`, and `share_plus`, and build the release APK (`flutter build apk --release`).
