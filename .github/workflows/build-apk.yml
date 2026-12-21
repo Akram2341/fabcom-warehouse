@@ -1,12 +1,17 @@
-name: Build Android APK
+name: Build Auto-Updating Fullscreen APK
 
 on:
   push:
     branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
 jobs:
-  build:
+  deploy-and-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,23 +27,76 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install dependencies & Build Web App
+      - name: Build Web App
         run: |
           npm install --legacy-peer-deps
-          npm run build
+          npm run build -- --base=./
 
-      - name: Wrap into Android APK (Capacitor)
+      - name: Publish Live Update to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./dist
+
+      - name: Configure Capacitor & Auto-Update URL
         run: |
           npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
           npx cap init "FABCOM Stock" "com.fabcom.warehouse" --web-dir=dist
+          node -e '
+            const fs = require("fs");
+            const cfg = {
+              appId: "com.fabcom.warehouse",
+              appName: "FABCOM Stock",
+              webDir: "dist",
+              server: {
+                url: "https://github.io",
+                cleartext: true
+              }
+            };
+            fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2));
+          '
           npx cap add android
           npx cap sync android
+
+      - name: Enable True Android Fullscreen (Hide Status & Nav Bars)
+        run: |
+          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java")
+          cat << 'EOF' > "$MAIN_ACT"
+          package com.fabcom.warehouse;
+
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().setFlags(
+                      WindowManager.LayoutParams.FLAG_FULLSCREEN,
+                      WindowManager.LayoutParams.FLAG_FULLSCREEN
+                  );
+                  getWindow().getDecorView().setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                      | View.SYSTEM_UI_FLAG_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                  );
+              }
+          }
+          EOF
+
+      - name: Compile Android APK
+        run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload APK
+      - name: Upload Master APK
         uses: actions/upload-artifact@v4
         with:
-          name: fabcom-warehouse-apk
+          name: fabcom-auto-update-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
