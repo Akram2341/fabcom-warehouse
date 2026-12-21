@@ -61,7 +61,7 @@ export function LoginScreen() {
   };
 
   return (
-    <div className="min-h-dvh w-full flex flex-col items-center justify-center px-4 py-10 relative overflow-hidden">
+    <div className="min-h-screen min-h-dvh w-full overflow-x-hidden pt-safe pb-safe flex flex-col items-center justify-center px-4 py-10 relative">
       {/* Subtle CAD crosshairs */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
         <div className="hidden md:block absolute top-16 left-16 w-6 h-6 border-t border-l border-sky-400/35" />

@@ -85,7 +85,7 @@ function matchLabelToKnownZone(label: string, knownZones: string[]): string | nu
     const zA = knownZones.find((z) => zonesReferToSame(z, 'Z.A'));
     return zA || 'Z.A';
   }
-  return label.trim().toUpperCase();
+  return null;
 }
 
 function normalizeGridCell(cell: MapGridInputCell, knownZones: string[]): NormalizedCell {

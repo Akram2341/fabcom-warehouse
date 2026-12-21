@@ -24,11 +24,14 @@ interface HomeScreenProps {
 }
 
 export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
-  const { inventory, orders, session, createProductionOrder, markOrderDone } = useWarehouse();
+  const { inventory, orders, warehouses, session, createProductionOrder, markOrderDone } = useWarehouse();
   const isAdmin = session?.role === 'admin';
 
   const [showOrderModal, setShowOrderModal] = useState(false);
   const [destination, setDestination] = useState('');
+  const [orderWarehouse, setOrderWarehouse] = useState('');
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [markingOrderId, setMarkingOrderId] = useState<string | null>(null);
   const [draftItems, setDraftItems] = useState<Array<{ nom_produit: string; quantite_demandee: string }>>([
     { nom_produit: '', quantite_demandee: '' },
   ]);
@@ -92,7 +95,7 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
             n.includes('COUV') &&
             n.includes('L4') &&
             (n.includes('NOIR') || /\bNE\b/.test(n)) &&
-            n.includes('S/Q')
+            (n.includes('S/Q') || /S\s*\/\s*OEIL/.test(n) || n.includes('SANS OEIL'))
         ),
         accentClass: 'text-amber-300',
         barColor: 'bg-amber-400',
@@ -106,7 +109,10 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
             n.includes('COUV') &&
             n.includes('L4') &&
             (n.includes('NOIR') || /\bNE\b/.test(n)) &&
-            (n.includes('A/Q') || n.includes('OEIL'))
+            !n.includes('S/Q') &&
+            !/S\s*\/\s*OEIL/.test(n) &&
+            !n.includes('SANS OEIL') &&
+            (n.includes('A/Q') || /A\s*\/\s*OEIL/.test(n) || n.includes('AVEC OEIL') || n.includes('VOYANT'))
         ),
         accentClass: 'text-emerald-300',
         barColor: 'bg-emerald-400',
@@ -119,9 +125,9 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
   const activeOrders = useMemo(() => orders.filter((o) => o.status === 'en_cours'), [orders]);
   const doneOrders = useMemo(() => orders.filter((o) => o.status === 'termine'), [orders]);
 
-  const handleCreateOrder = (e: React.FormEvent) => {
+  const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!destination.trim()) return;
+    if (!destination.trim() || savingOrder) return;
     const valid = draftItems
       .filter((it) => it.nom_produit.trim())
       .map((it) => ({
@@ -129,10 +135,15 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
         quantite_demandee: it.quantite_demandee ? Math.max(1, Number(it.quantite_demandee) || 0) : undefined,
       }));
     if (valid.length === 0) return;
-    createProductionOrder(destination, valid);
-    setDestination('');
-    setDraftItems([{ nom_produit: '', quantite_demandee: '' }]);
-    setShowOrderModal(false);
+    setSavingOrder(true);
+    try {
+      await createProductionOrder(destination, valid, orderWarehouse || warehouses[0]?.name || '');
+      setDestination('');
+      setDraftItems([{ nom_produit: '', quantite_demandee: '' }]);
+      setShowOrderModal(false);
+    } finally {
+      setSavingOrder(false);
+    }
   };
 
   return (
@@ -176,7 +187,7 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
               {surplusCount}
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              Palettes au-dessus de la capacité max
+              Rangées pleines ou en surcharge
             </p>
           </div>
           <div className="text-xs font-medium text-red-200/90 flex items-center gap-1 shrink-0">
@@ -200,7 +211,12 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
           {isAdmin && (
             <button
               type="button"
-              onClick={() => setShowOrderModal(true)}
+              onClick={() => {
+                if (!orderWarehouse && warehouses[0]?.name) {
+                  setOrderWarehouse(warehouses[0].name);
+                }
+                setShowOrderModal(true);
+              }}
               className="h-10 px-4 rounded-xl bg-gradient-to-r from-sky-400 to-blue-600 hover:from-sky-300 hover:to-blue-500 text-white text-sm font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer"
             >
               <Plus size={16} />
@@ -226,9 +242,16 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-sky-400/15">
                     <div className="min-w-0">
-                      <h3 className="text-sm sm:text-base font-semibold text-white">
-                        {order.destination}
-                      </h3>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm sm:text-base font-semibold text-white">
+                          {order.destination}
+                        </h3>
+                        {order.warehouse && (
+                          <span className="px-2 py-0.5 rounded bg-sky-400/15 border border-sky-400/35 text-sky-200 font-mono text-[11px] font-semibold">
+                            {order.warehouse}
+                          </span>
+                        )}
+                      </div>
                       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 mt-1">
                         <span>Par {order.createdBy}</span>
                         <span aria-hidden="true">·</span>
@@ -243,11 +266,19 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
                     {isAdmin && !isDone && (
                       <button
                         type="button"
-                        onClick={() => markOrderDone(order.id)}
-                        className="h-9 px-3.5 rounded-xl bg-emerald-500/15 border border-emerald-400/45 hover:bg-emerald-500/25 text-emerald-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        disabled={markingOrderId === order.id}
+                        onClick={async () => {
+                          setMarkingOrderId(order.id);
+                          try {
+                            await markOrderDone(order.id);
+                          } finally {
+                            setMarkingOrderId(null);
+                          }
+                        }}
+                        className="h-9 px-3.5 rounded-xl bg-emerald-500/15 border border-emerald-400/45 hover:bg-emerald-500/25 text-emerald-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60"
                       >
                         <CheckCircle2 size={15} />
-                        <span>Terminé</span>
+                        <span>{markingOrderId === order.id ? 'Envoi…' : 'Terminé'}</span>
                       </button>
                     )}
                     {isDone && (
@@ -374,6 +405,25 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
             </div>
 
             <div className="p-5 overflow-y-auto space-y-4">
+              {warehouses.length > 0 && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Entrepôt
+                  </label>
+                  <select
+                    value={orderWarehouse || warehouses[0]?.name || ''}
+                    onChange={(e) => setOrderWarehouse(e.target.value)}
+                    className="w-full h-11 px-3.5 rounded-xl bg-[#040B16] border border-sky-400/35 text-white text-sm focus:outline-none focus:border-sky-400 cursor-pointer"
+                  >
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.name}>
+                        {w.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">
                   Destination / Poste
@@ -460,16 +510,18 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
             <div className="px-5 py-4 border-t border-sky-400/20 bg-[#071020] flex justify-end gap-3">
               <button
                 type="button"
+                disabled={savingOrder}
                 onClick={() => setShowOrderModal(false)}
-                className="h-10 px-4 rounded-xl border border-slate-600 text-slate-300 text-sm cursor-pointer"
+                className="h-10 px-4 rounded-xl border border-slate-600 text-slate-300 text-sm cursor-pointer disabled:opacity-50"
               >
                 Annuler
               </button>
               <button
                 type="submit"
-                className="h-10 px-5 rounded-xl bg-gradient-to-r from-sky-400 to-blue-600 text-white text-sm font-semibold cursor-pointer"
+                disabled={savingOrder}
+                className="h-10 px-5 rounded-xl bg-gradient-to-r from-sky-400 to-blue-600 text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
               >
-                Créer la commande
+                {savingOrder ? 'Envoi…' : 'Créer la commande'}
               </button>
             </div>
           </form>

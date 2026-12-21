@@ -69,7 +69,7 @@ export function AppShell({ activeScreen, onNavigate, children }: AppShellProps) 
   };
 
   return (
-    <div className="min-h-dvh flex flex-col lg:flex-row">
+    <div className="min-h-screen min-h-dvh w-full overflow-x-hidden flex flex-col lg:flex-row">
       {/* Desktop persistent left rail (subtle CAD navigation on large screens) */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-dvh bg-[#060E1D] border-r border-sky-400/20 px-4 py-5">
         <div className="px-2 pb-5 mb-4 border-b border-sky-400/15">
@@ -134,84 +134,88 @@ export function AppShell({ activeScreen, onNavigate, children }: AppShellProps) 
       </aside>
 
       {/* Main Column */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 w-full">
         {/* Global Top AppBar */}
-        <header className="sticky top-0 z-30 h-14 px-3 sm:px-6 bg-[#060E1D]/92 backdrop-blur-md border-b border-sky-400/20 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <h1 className="cad-blueprint-title text-base sm:text-lg font-semibold text-white truncate whitespace-nowrap">
-              {SCREEN_TITLES[activeScreen]}
-            </h1>
-            <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0">
-              <span
-                className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-400' : 'bg-amber-400'}`}
-              />
-              <span className={isOnline ? 'text-emerald-300' : 'text-amber-300'}>
-                {isOnline ? 'En ligne' : 'Hors ligne'}
+        <header className="sticky top-0 z-30 pt-[max(32px,env(safe-area-inset-top))] lg:pt-0 pl-safe pr-safe bg-[#060E1D]/95 backdrop-blur-md border-b border-sky-400/20">
+          <div className="h-14 px-3 sm:px-6 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <h1 className="cad-blueprint-title text-base sm:text-lg font-semibold text-white truncate whitespace-nowrap">
+                {SCREEN_TITLES[activeScreen]}
+              </h1>
+              <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0">
+                <span
+                  className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-400' : 'bg-amber-400'}`}
+                />
+                <span className={isOnline ? 'text-emerald-300' : 'text-amber-300'}>
+                  {isOnline ? 'En ligne' : 'Hors ligne'}
+                </span>
               </span>
-            </span>
-          </div>
+            </div>
 
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-            <span className="hidden md:inline-block text-xs font-medium text-slate-300 mr-1 max-w-[160px] truncate">
-              {session?.username}
-            </span>
-            <button
-              type="button"
-              onClick={refreshData}
-              title="Actualiser"
-              aria-label="Actualiser les données"
-              className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-300 hover:text-sky-300 hover:bg-sky-400/10 transition cursor-pointer"
-            >
-              <RefreshCw size={18} />
-            </button>
-            <button
-              type="button"
-              onClick={logout}
-              title="Déconnexion"
-              aria-label="Déconnexion"
-              className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-300 hover:text-red-300 hover:bg-red-500/10 transition cursor-pointer"
-            >
-              <LogOut size={18} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(true)}
-              title="Menu"
-              aria-label="Ouvrir le menu latéral"
-              className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-sky-300 hover:bg-sky-400/12 border border-sky-400/25 transition cursor-pointer"
-            >
-              <MoreVertical size={18} />
-            </button>
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+              <span className="hidden md:inline-block text-xs font-medium text-slate-300 mr-1 max-w-[160px] truncate">
+                {session?.username}
+              </span>
+              <button
+                type="button"
+                onClick={refreshData}
+                title="Actualiser"
+                aria-label="Actualiser les données"
+                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-300 hover:text-sky-300 hover:bg-sky-400/10 transition cursor-pointer"
+              >
+                <RefreshCw size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={logout}
+                title="Déconnexion"
+                aria-label="Déconnexion"
+                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-300 hover:text-red-300 hover:bg-red-500/10 transition cursor-pointer"
+              >
+                <LogOut size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                title="Menu"
+                aria-label="Ouvrir le menu latéral"
+                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-sky-300 hover:bg-sky-400/12 border border-sky-400/25 transition cursor-pointer"
+              >
+                <MoreVertical size={18} />
+              </button>
+            </div>
           </div>
         </header>
 
         {/* Scrollable Content */}
-        <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-24 lg:pb-8">
+        <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-[max(8rem,calc(4.5rem+env(safe-area-inset-bottom,0px)))] lg:pb-8">
           {children}
         </main>
 
-        {/* Mobile Bottom Tab Bar (keeps combined top+bottom sticky height compact <= 15%) */}
+        {/* Mobile Bottom Tab Bar */}
         <nav
           aria-label="Navigation rapide mobile"
-          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-[#060E1D]/95 backdrop-blur-md border-t border-sky-400/20 grid grid-cols-4"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 pb-[max(48px,env(safe-area-inset-bottom))] pl-safe pr-safe bg-[#060E1D]/95 backdrop-blur-md border-t border-sky-400/20"
         >
-          {mobileBottomItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeScreen === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelect(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition cursor-pointer ${
-                  active ? 'text-amber-300' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Icon size={18} className={active ? 'text-amber-400' : 'text-slate-400'} />
-                <span className="whitespace-nowrap">{item.shortLabel}</span>
-              </button>
-            );
-          })}
+          <div className="h-14 grid grid-cols-4">
+            {mobileBottomItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeScreen === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelect(item.id)}
+                  className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition cursor-pointer ${
+                    active ? 'text-amber-300' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Icon size={18} className={active ? 'text-amber-400' : 'text-slate-400'} />
+                  <span className="whitespace-nowrap">{item.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
         </nav>
       </div>
 
@@ -222,7 +226,7 @@ export function AppShell({ activeScreen, onNavigate, children }: AppShellProps) 
             className="absolute inset-0 bg-[#02060E]/70 backdrop-blur-xs"
             onClick={() => setDrawerOpen(false)}
           />
-          <aside className="relative z-10 w-[min(320px,86vw)] h-full bg-[#060E1D] border-l border-sky-400/40 shadow-[-12px_0_40px_rgba(0,0,0,0.6)] flex flex-col p-5 animate-drawer-right">
+          <aside className="relative z-10 w-[min(320px,86vw)] h-full bg-[#060E1D] border-l border-sky-400/40 shadow-[-12px_0_40px_rgba(0,0,0,0.6)] flex flex-col pt-[max(32px,env(safe-area-inset-top))] pb-[max(48px,env(safe-area-inset-bottom))] px-5 pr-[calc(1.25rem+env(safe-area-inset-right,0px))] animate-drawer-right">
             <div className="flex items-start justify-between gap-2 pb-4 border-b border-sky-400/20">
               <div>
                 <div className="cad-blueprint-title text-2xl font-bold tracking-[0.12em] text-sky-300">
@@ -312,7 +316,7 @@ export function AppShell({ activeScreen, onNavigate, children }: AppShellProps) 
 
       {/* Toast Feedback */}
       {toastMessage && (
-        <div className="fixed bottom-18 lg:bottom-6 right-4 z-50 animate-sheet-up">
+        <div className="fixed bottom-[calc(4.5rem+max(48px,env(safe-area-inset-bottom,0px)))] lg:bottom-6 right-4 z-50 animate-sheet-up">
           <div className="cad-card-cyan rounded-xl px-4 py-2.5 flex items-center gap-3 text-sm text-sky-100 shadow-xl">
             <span>{toastMessage}</span>
             <button

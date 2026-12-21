@@ -3,6 +3,9 @@ import type {
   HistoryLogEntry,
   InventoryRow,
   MapGridInputCell,
+  ProductionLineItem,
+  ProductionRequest,
+  SaveCommandePayload,
   UpdateStockPayload,
   Warehouse,
   WarehouseFloor,
@@ -16,6 +19,7 @@ export interface SheetsFetchResult {
   warehouses: Warehouse[];
   inventory: InventoryRow[];
   history: HistoryLogEntry[];
+  commandes: ProductionRequest[];
 }
 
 export class SheetsApiError extends Error {
@@ -170,6 +174,7 @@ export async function fetchGoogleSheetsData(url: string): Promise<SheetsFetchRes
   const rawWarehouses = Array.isArray(data.warehouses) ? data.warehouses : [];
   const rawStock = Array.isArray(data.stock) ? data.stock : [];
   const rawHistory = Array.isArray(data.history) ? data.history : [];
+  const rawCommandes = Array.isArray(data.commandes) ? data.commandes : [];
 
   const nowIso = new Date().toISOString();
 
@@ -351,12 +356,95 @@ export async function fetchGoogleSheetsData(url: string): Promise<SheetsFetchRes
     })
     .reverse();
 
+  const parseCommandeItems = (rawItems: unknown, cmdIdx: number): ProductionLineItem[] => {
+    let parsed: unknown = rawItems;
+    if (typeof rawItems === 'string') {
+      const trimmed = rawItems.trim();
+      if (!trimmed) return [];
+      if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+        try {
+          parsed = JSON.parse(trimmed);
+        } catch {
+          parsed = trimmed.split(/\r?\n|,/).map((s) => s.trim()).filter(Boolean);
+        }
+      } else {
+        parsed = trimmed.split(/\r?\n|,/).map((s) => s.trim()).filter(Boolean);
+      }
+    }
+    const list = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+    return list
+      .map((item, i): ProductionLineItem | null => {
+        if (typeof item === 'string') {
+          const name = item.trim();
+          if (!name) return null;
+          return {
+            id: `cmd_${cmdIdx}_li_${i}`,
+            nom_produit: name.toUpperCase(),
+          };
+        }
+        if (item && typeof item === 'object') {
+          const obj = item as Record<string, unknown>;
+          const name = toStringVal(
+            obj.nom_produit ?? obj.product ?? obj.type ?? obj.item_type ?? obj.name ?? obj.label
+          );
+          if (!name) return null;
+          const qtyRaw = obj.quantite_demandee ?? obj.qty ?? obj.qte ?? obj.quantite ?? obj.quantity;
+          const qty = hasValue(qtyRaw) ? Math.max(0, toNumber(qtyRaw, 0)) : 0;
+          const note = toStringVal(obj.note || obj.remarque) || undefined;
+          return {
+            id: toStringVal(obj.id) || `cmd_${cmdIdx}_li_${i}`,
+            nom_produit: name.toUpperCase(),
+            quantite_demandee: qty > 0 ? qty : undefined,
+            note,
+          };
+        }
+        return null;
+      })
+      .filter((x): x is ProductionLineItem => x !== null);
+  };
+
+  const commandes: ProductionRequest[] = rawCommandes
+    .map((c, idx): ProductionRequest | null => {
+      const obj = (c || {}) as Record<string, unknown>;
+      const id = toStringVal(obj.id, `ord_gs_${idx}`);
+      const clientOrRef = toStringVal(
+        obj.client_or_ref ?? obj.destination ?? obj.client ?? obj.ref,
+        'Commande'
+      );
+      const warehouse = toStringVal(obj.warehouse ?? obj.entrepot).toUpperCase() || undefined;
+      const worker = toStringVal(obj.worker ?? obj.createdBy ?? obj.user, 'OPÉRATEUR');
+      const rawStatus = normalizeText(toStringVal(obj.status, 'en_cours'));
+      const status: 'en_cours' | 'termine' =
+        rawStatus.includes('TERMINE') || rawStatus === 'DONE' || rawStatus === 'COMPLETED'
+          ? 'termine'
+          : 'en_cours';
+      const tsRaw = toStringVal(obj.timestamp ?? obj.createdAt ?? obj.date);
+      const parsedDate = tsRaw ? new Date(tsRaw) : null;
+      const createdAt =
+        parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : nowIso;
+      const items = parseCommandeItems(obj.items, idx);
+
+      return {
+        id,
+        destination: clientOrRef,
+        warehouse,
+        items,
+        status,
+        createdBy: worker,
+        createdAt,
+        completedAt: status === 'termine' ? createdAt : undefined,
+      };
+    })
+    .filter((x): x is ProductionRequest => x !== null)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
   if (rawStock.length > 0) {
     const sample = (rawStock[0] || {}) as Record<string, unknown>;
     const withCap = inventory.filter((r) => r.capacite_max > 0).length;
     console.debug('[Google Sheets GET] Parsed stock capacity summary:', {
       totalRows: inventory.length,
       rowsWithCapacity: withCap,
+      commandesCount: commandes.length,
       sampleKeys: Object.keys(sample),
       sampleCapaciteMax: sample.capacite_max,
       sampleMaxCapacity: sample.max_capacity,
@@ -364,12 +452,13 @@ export async function fetchGoogleSheetsData(url: string): Promise<SheetsFetchRes
     });
   }
 
-  return { warehouses, inventory, history };
+  return { warehouses, inventory, history, commandes };
 }
 
-export async function postGoogleSheetsStockUpdate(
+async function postGoogleSheetsPayload(
   url: string,
-  payload: UpdateStockPayload
+  payload: Record<string, unknown> | UpdateStockPayload | SaveCommandePayload,
+  label: string
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     const response = await fetch(url, {
@@ -382,11 +471,8 @@ export async function postGoogleSheetsStockUpdate(
     const contentType = response.headers.get('content-type') || '';
     const text = await response.text();
 
-    if (
-      contentType.includes('text/html') &&
-      text.includes('accounts.google.com')
-    ) {
-      console.error('[Google Sheets POST] Redirected to Google Sign-In:', {
+    if (contentType.includes('text/html') && text.includes('accounts.google.com')) {
+      console.error(`[Google Sheets POST ${label}] Redirected to Google Sign-In:`, {
         status: response.status,
         finalUrl: response.url,
         contentType,
@@ -399,7 +485,7 @@ export async function postGoogleSheetsStockUpdate(
     }
 
     if (!response.ok) {
-      console.error('[Google Sheets POST] HTTP error:', {
+      console.error(`[Google Sheets POST ${label}] HTTP error:`, {
         status: response.status,
         statusText: response.statusText,
         contentType,
@@ -412,24 +498,38 @@ export async function postGoogleSheetsStockUpdate(
       try {
         const parsed = JSON.parse(text) as Record<string, unknown>;
         if (parsed.status === 'error' || parsed.ok === false || parsed.success === false) {
-          console.error('[Google Sheets POST] Script returned error JSON:', parsed);
+          console.error(`[Google Sheets POST ${label}] Script returned error JSON:`, parsed);
           return {
             ok: false,
             error: toStringVal(parsed.message || parsed.error, 'Mise à jour refusée par Google Sheets.'),
           };
         }
       } catch (parseErr) {
-        console.error('[Google Sheets POST] Could not parse JSON response:', parseErr, text.slice(0, 300));
+        console.error(`[Google Sheets POST ${label}] Could not parse JSON response:`, parseErr, text.slice(0, 300));
       }
     }
 
     return { ok: true };
   } catch (err) {
-    console.error('[Google Sheets POST] Network/CORS error:', err, { url, payload });
+    console.error(`[Google Sheets POST ${label}] Network/CORS error:`, err, { url, payload });
     const detail = err instanceof Error ? err.message : String(err);
     return {
       ok: false,
-      error: `Impossible d'envoyer la modification vers Google Sheets (${detail}).`,
+      error: `Impossible d'envoyer vers Google Sheets (${detail}).`,
     };
   }
+}
+
+export function postGoogleSheetsStockUpdate(
+  url: string,
+  payload: UpdateStockPayload
+): Promise<{ ok: boolean; error?: string }> {
+  return postGoogleSheetsPayload(url, payload, 'update_stock');
+}
+
+export function postGoogleSheetsCommande(
+  url: string,
+  payload: SaveCommandePayload
+): Promise<{ ok: boolean; error?: string }> {
+  return postGoogleSheetsPayload(url, payload, 'save_commande');
 }

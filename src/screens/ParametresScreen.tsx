@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   FileSpreadsheet,
@@ -36,6 +36,10 @@ export function ParametresScreen() {
 
   const [urlDraft, setUrlDraft] = useState(sheetsUrl);
 
+  useEffect(() => {
+    setUrlDraft(sheetsUrl);
+  }, [sheetsUrl]);
+
   // Excel import state
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pendingImport, setPendingImport] = useState<{
@@ -67,12 +71,23 @@ export function ParametresScreen() {
     [warehouses, entrepot]
   );
 
+  useEffect(() => {
+    if (selectedWhObj && selectedWhObj.name.toUpperCase() !== entrepot.toUpperCase()) {
+      setEntrepot(selectedWhObj.name);
+    }
+  }, [selectedWhObj, entrepot]);
+
   const availableFloors = useMemo(() => {
+    if (selectedWhObj?.floorList && selectedWhObj.floorList.length > 0) {
+      return selectedWhObj.floorList.map((fl) => fl.floor_name.trim() || '');
+    }
     const count = selectedWhObj?.floors || 1;
     return Array.from({ length: count }, (_, i) => `Étage ${i + 1}`);
   }, [selectedWhObj]);
 
-  const effectiveEtage = availableFloors.includes(etage) ? etage : 'Étage 1';
+  const effectiveEtage = availableFloors.includes(etage)
+    ? etage
+    : (availableFloors[0] ?? 'Étage 1');
 
   const productSuggestions = useMemo(() => {
     const set = new Set<string>();
@@ -456,9 +471,9 @@ export function ParametresScreen() {
               onChange={(e) => setEtage(e.target.value)}
               className="w-full h-11 px-3 rounded-xl bg-[#040B16] border border-sky-400/35 text-white text-sm focus:outline-none focus:border-sky-400"
             >
-              {availableFloors.map((fl) => (
-                <option key={fl} value={fl}>
-                  {fl}
+              {availableFloors.map((fl, idx) => (
+                <option key={`${fl}_${idx}`} value={fl}>
+                  {fl || 'Étage unique'}
                 </option>
               ))}
             </select>
@@ -477,7 +492,6 @@ export function ParametresScreen() {
               {ASSEMBLAGE_ZONES.map((z) => (
                 <option key={z} value={z} />
               ))}
-              <option value="Z.A" />
             </datalist>
           </div>
           <div>
@@ -540,9 +554,9 @@ export function ParametresScreen() {
             </label>
             <input
               type="number"
-              min={1}
+              min={0}
               value={capaciteMax}
-              onChange={(e) => setCapaciteMax(Math.max(1, Number(e.target.value) || 1))}
+              onChange={(e) => setCapaciteMax(Math.max(0, Number(e.target.value) || 0))}
               className="w-full h-11 px-3 rounded-xl bg-[#040B16] border border-sky-400/35 text-white font-mono tabular-nums text-sm focus:outline-none focus:border-sky-400"
             />
           </div>

@@ -20,6 +20,7 @@ import type {
 import {
   DEFAULT_SHEETS_WEB_APP_URL,
   fetchGoogleSheetsData,
+  postGoogleSheetsCommande,
   postGoogleSheetsStockUpdate,
   SheetsApiError,
 } from '../utils/sheetsApi';
@@ -132,8 +133,12 @@ interface WarehouseContextValue {
   importInventoryRows: (rows: InventoryRow[], mode: 'replace' | 'merge', fileName: string) => void;
   addWarehouse: (name: string, floors: number, description?: string) => { ok: boolean; error?: string };
   addFloorToWarehouse: (warehouseId: string) => void;
-  createProductionOrder: (destination: string, items: Omit<ProductionLineItem, 'id'>[]) => void;
-  markOrderDone: (orderId: string) => void;
+  createProductionOrder: (
+    destination: string,
+    items: Omit<ProductionLineItem, 'id'>[],
+    warehouse?: string
+  ) => Promise<void>;
+  markOrderDone: (orderId: string) => Promise<void>;
   createUserAccount: (username: string, password: string, role: UserRole) => Promise<{ ok: boolean; error?: string }>;
   deleteUserAccount: (userId: string) => void;
   recordExportHistory: (rowCount: number) => void;
@@ -152,9 +157,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     return INITIAL_WAREHOUSES;
   });
   const [inventory, setInventory] = useState<InventoryRow[]>(INITIAL_INVENTORY);
-  const [orders, setOrders] = useState<ProductionRequest[]>(() =>
-    readStorage<ProductionRequest[]>(STORAGE_KEYS.orders, INITIAL_ORDERS)
-  );
+  const [orders, setOrders] = useState<ProductionRequest[]>(INITIAL_ORDERS);
   const [history, setHistory] = useState<HistoryLogEntry[]>(INITIAL_HISTORY);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -304,6 +307,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         setWarehouses(result.warehouses);
         setInventory(result.inventory);
         setHistory(result.history);
+        setOrders(result.commandes);
         setSheetsStatus('connected');
         setLastSyncAt(new Date().toISOString());
         if (!silent) {
@@ -563,7 +567,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         code_rangee: input.code_rangee.trim().toUpperCase() || 'R-01',
         nom_produit: input.nom_produit.trim().toUpperCase(),
         code_lot: padCodeLot(input.code_lot),
-        capacite_max: Math.max(1, Math.round(input.capacite_max)),
+        capacite_max: Math.max(0, Math.round(input.capacite_max)),
         qte_par_palette: Math.max(0, Math.round(input.qte_par_palette)),
         nbre_de_p: Math.max(0, Math.round(input.nbre_de_p)),
         ajout_pieces: Math.max(0, Math.round(input.ajout_pieces)),
@@ -678,7 +682,11 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   );
 
   const createProductionOrder = useCallback(
-    (destination: string, items: Omit<ProductionLineItem, 'id'>[]) => {
+    async (
+      destination: string,
+      items: Omit<ProductionLineItem, 'id'>[],
+      warehouse?: string
+    ) => {
       const cleanDest = destination.trim();
       const validItems = items
         .filter((it) => it.nom_produit.trim())
@@ -689,46 +697,96 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         }));
       if (!cleanDest || validItems.length === 0) return;
 
+      const cleanWarehouse = (warehouse || warehouses[0]?.name || '').trim().toUpperCase();
+      const worker = session?.username || 'ADMIN';
+      const orderId = makeId('ord');
+
       const order: ProductionRequest = {
-        id: makeId('ord'),
+        id: orderId,
         destination: cleanDest,
+        warehouse: cleanWarehouse || undefined,
         items: validItems,
         status: 'en_cours',
-        createdBy: session?.username || 'ADMIN',
+        createdBy: worker,
         createdAt: new Date().toISOString(),
       };
       setOrders((prev) => [order, ...prev]);
       pushLog({
         action: 'COMMANDE',
         nom_produit: `${validItems.length} article${validItems.length > 1 ? 's' : ''}`,
+        entrepot: cleanWarehouse || undefined,
         details: `Nouvelle commande : ${cleanDest}`,
       });
-      showToast('Commande production créée');
+
+      const targetUrl = (sheetsUrl || DEFAULT_SHEETS_WEB_APP_URL).trim();
+      const res = await postGoogleSheetsCommande(targetUrl, {
+        type: 'save_commande',
+        id: orderId,
+        worker,
+        warehouse: cleanWarehouse,
+        client_or_ref: cleanDest,
+        items: validItems.map(({ nom_produit, quantite_demandee, note }) => ({
+          nom_produit,
+          ...(quantite_demandee !== undefined ? { quantite_demandee } : {}),
+          ...(note ? { note } : {}),
+        })),
+        status: 'en_cours',
+      });
+
+      if (res.ok) {
+        showToast('Commande synchronisée avec Google Sheets');
+        void syncFromSheets(targetUrl, true);
+      } else {
+        showToast(res.error || 'Échec de synchronisation de la commande');
+      }
     },
-    [pushLog, session, showToast]
+    [pushLog, session, showToast, sheetsUrl, warehouses, syncFromSheets]
   );
 
   const markOrderDone = useCallback(
-    (orderId: string) => {
-      setOrders((prev) =>
-        prev.map((o) => {
-          if (o.id !== orderId) return o;
-          pushLog({
-            action: 'COMMANDE',
-            nom_produit: o.items[0]?.nom_produit || 'COMMANDE',
-            details: `Commande "${o.destination}" marquée Terminé`,
-          });
-          return {
-            ...o,
-            status: 'termine',
-            completedAt: new Date().toISOString(),
-            completedBy: session?.username || 'ADMIN',
-          };
-        })
-      );
-      showToast('Commande marquée Terminé');
+    async (orderId: string) => {
+      const target = orders.find((o) => o.id === orderId);
+      if (!target) return;
+
+      const worker = session?.username || 'ADMIN';
+      const updatedOrder: ProductionRequest = {
+        ...target,
+        status: 'termine',
+        completedAt: new Date().toISOString(),
+        completedBy: worker,
+      };
+
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
+      pushLog({
+        action: 'COMMANDE',
+        nom_produit: target.items[0]?.nom_produit || 'COMMANDE',
+        entrepot: target.warehouse,
+        details: `Commande "${target.destination}" marquée Terminé`,
+      });
+
+      const targetUrl = (sheetsUrl || DEFAULT_SHEETS_WEB_APP_URL).trim();
+      const res = await postGoogleSheetsCommande(targetUrl, {
+        type: 'save_commande',
+        id: target.id,
+        worker,
+        warehouse: target.warehouse || warehouses[0]?.name || '',
+        client_or_ref: target.destination,
+        items: target.items.map(({ nom_produit, quantite_demandee, note }) => ({
+          nom_produit,
+          ...(quantite_demandee !== undefined ? { quantite_demandee } : {}),
+          ...(note ? { note } : {}),
+        })),
+        status: 'termine',
+      });
+
+      if (res.ok) {
+        showToast('Commande marquée Terminé · Google Sheets mis à jour');
+        void syncFromSheets(targetUrl, true);
+      } else {
+        showToast(res.error || 'Échec de mise à jour de la commande');
+      }
     },
-    [pushLog, session, showToast]
+    [orders, pushLog, session, showToast, sheetsUrl, warehouses, syncFromSheets]
   );
 
   const createUserAccount = useCallback(
@@ -780,6 +838,9 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       const target = users.find((u) => u.id === userId);
       if (!target || target.isPrimary) return;
       setUsers((prev) => prev.filter((u) => u.id !== userId));
+      if (session?.id === userId) {
+        setSession(null);
+      }
       pushLog({
         action: 'UTILISATEUR',
         nom_produit: target.username,
@@ -787,7 +848,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       });
       showToast(`Compte ${target.username} supprimé`);
     },
-    [users, pushLog, showToast]
+    [users, session, pushLog, showToast]
   );
 
   const recordExportHistory = useCallback(

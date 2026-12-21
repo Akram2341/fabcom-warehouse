@@ -2,7 +2,8 @@
 <html lang="fr" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#040B16" />
     <title>FABCOM — Gestion de Stock</title>
     <meta name="description" content="Application de gestion de stock batterie en entrepôt avec thème Blueprint CAD, détection automatique des icônes 3D, tri FIFO JJMMAA, carte interactive MMPC.ASSEMBLAGE et import/export Excel." />
     <meta property="og:title" content="FABCOM — Gestion de Stock" />
@@ -13,8 +14,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   </head>
-  <body class="bg-[#040B16] text-slate-50 antialiased selection:bg-sky-400/30 selection:text-sky-100">
-    <div id="root"></div>
+  <body class="min-h-screen min-h-dvh w-full overflow-x-hidden bg-[#040B16] text-slate-50 antialiased selection:bg-sky-400/30 selection:text-sky-100">
+    <div id="root" class="min-h-screen min-h-dvh w-full bg-[#040B16]"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

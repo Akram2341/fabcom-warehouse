@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import type { InventoryRow } from '../types/warehouse';
-import { computeTotal, makeId, normalizeText, padCodeLot } from './warehouseLogic';
+import { computeTotal, makeId, normalizeText, padCodeLot, parseEmplacement } from './warehouseLogic';
 
 export function exportInventoryToExcel(rows: InventoryRow[], filename?: string): number {
   const data = rows.map((r) => ({
@@ -97,6 +97,7 @@ function pickField(record: Record<string, unknown>, aliases: string[]): unknown 
   }
   for (const alias of aliases) {
     const target = normalizeText(alias).replace(/[^A-Z0-9]/g, '');
+    if (target.length < 4) continue;
     for (const [k, v] of entries) {
       const keyNorm = normalizeText(k).replace(/[^A-Z0-9]/g, '');
       if (keyNorm.includes(target) && v !== undefined && v !== null && String(v).trim() !== '') {
@@ -185,27 +186,31 @@ export async function parseExcelFile(
       ).trim();
       const etage = /^\d+$/.test(rawEtage) ? `Étage ${rawEtage}` : rawEtage || inferredFloor;
 
-      const zone = String(
-        pickField(record, ['zone', 'secteur', 'allee']) ?? 'Z.H'
+      const codeRangee = String(
+        pickField(record, ['code_rangee', 'rangee', 'emplacement', 'location', 'row', 'rack']) ?? 'R-01'
       )
         .trim()
         .toUpperCase();
 
-      const codeRangee = String(
-        pickField(record, ['code_rangee', 'rangee', 'emplacement', 'row', 'rack', 'code']) ?? 'R-01'
-      )
-        .trim()
-        .toUpperCase();
+      const rawZone = String(
+        pickField(record, ['zone', 'secteur', 'allee']) ?? ''
+      ).trim();
+      const zone = (rawZone || parseEmplacement(codeRangee).mainZone).toUpperCase();
 
       const rawLot = String(
         pickField(record, ['code_lot', 'lot', 'jjmmaa', 'ddmmyy', 'batch']) ?? ''
       ).trim();
       const codeLot = padCodeLot(rawLot);
 
-      const capaciteMax = Math.max(
-        1,
-        Math.round(toNum(pickField(record, ['capacite_max', 'cap_max', 'capacite', 'max']), 12))
-      );
+      const capRaw = pickField(record, [
+        'capacite_max',
+        'max_capacity',
+        'capacity',
+        'row_capacity',
+        'cap_max',
+        'capacite',
+      ]);
+      const capaciteMax = capRaw !== undefined ? Math.max(0, Math.round(toNum(capRaw, 0))) : 0;
       const qteParPalette = Math.max(
         0,
         Math.round(
@@ -221,10 +226,8 @@ export async function parseExcelFile(
           toNum(pickField(record, ['nbre_de_p', 'nbre_palettes', 'nb_palettes', 'palettes', 'nbre_p']), 0)
         )
       );
-      const ajoutPieces = Math.max(
-        0,
-        Math.round(pickField(record, ['ajout_pieces', 'ajout', 'vrac', 'pieces_vrac']) !== undefined ? toNum(pickField(record, ['ajout_pieces', 'ajout', 'vrac', 'pieces_vrac']), 0) : 0)
-      );
+      const ajoutRaw = pickField(record, ['ajout_pieces', 'ajout', 'vrac', 'pieces_vrac']);
+      const ajoutPieces = Math.max(0, Math.round(ajoutRaw !== undefined ? toNum(ajoutRaw, 0) : 0));
 
       warehousesSet.add(entrepot);
       allRows.push({

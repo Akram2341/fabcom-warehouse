@@ -11,6 +11,7 @@ export function UtilisateursScreen() {
   const [role, setRole] = useState<UserRole>('user');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   if (session?.role !== 'admin') {
     return (
@@ -177,14 +178,36 @@ export function UtilisateursScreen() {
               </div>
 
               {!u.isPrimary ? (
-                <button
-                  type="button"
-                  onClick={() => deleteUserAccount(u.id)}
-                  aria-label={`Supprimer ${u.username}`}
-                  className="min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center text-red-300/80 hover:text-red-200 hover:bg-red-500/15 transition cursor-pointer"
-                >
-                  <Trash2 size={17} />
-                </button>
+                confirmDeleteId === u.id ? (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="h-8 px-2.5 rounded-lg border border-slate-600 text-slate-300 text-xs font-medium cursor-pointer"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        deleteUserAccount(u.id);
+                        setConfirmDeleteId(null);
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-red-500 hover:bg-red-400 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Supprimer
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(u.id)}
+                    aria-label={`Supprimer ${u.username}`}
+                    className="min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center text-red-300/80 hover:text-red-200 hover:bg-red-500/15 transition cursor-pointer"
+                  >
+                    <Trash2 size={17} />
+                  </button>
+                )
               ) : (
                 <span className="text-xs font-medium text-emerald-300 shrink-0">Actif</span>
               )}

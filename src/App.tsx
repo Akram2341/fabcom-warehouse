@@ -26,7 +26,7 @@ function WarehouseApp() {
 
   if (!ready) {
     return (
-      <div className="min-h-dvh flex items-center justify-center bg-[#040B16]">
+      <div className="min-h-screen min-h-dvh w-full flex items-center justify-center bg-[#040B16]">
         <div className="text-sm text-sky-300 font-medium">Chargement…</div>
       </div>
     );
@@ -48,6 +48,9 @@ function WarehouseApp() {
       setEmplacementFilter(options.emplacementFilter);
     } else if (screen === 'emplacements') {
       setEmplacementFilter('all');
+    }
+    if (screen === 'recherche') {
+      setSearchPrefill('');
     }
     setActiveScreen(screen);
   };

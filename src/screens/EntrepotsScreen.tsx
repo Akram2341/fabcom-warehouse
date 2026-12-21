@@ -122,6 +122,23 @@ export function EntrepotsScreen({ onEditRow }: EntrepotsScreenProps) {
       !normalizeText(activeFloor.floor_name).includes('10')
   );
 
+  // Fallback to live summed COUV/BAC when sheet KPI returns 0/0 despite rows existing (e.g. Étage 2)
+  const floorKpis = useMemo(() => {
+    const sheetCouv = activeFloor?.somme_couv ?? 0;
+    const sheetBac = activeFloor?.somme_bac ?? 0;
+    if (sheetCouv > 0 || sheetBac > 0 || floorRows.length === 0) {
+      return { couv: sheetCouv, bac: sheetBac, isCalculated: false };
+    }
+    let couv = 0;
+    let bac = 0;
+    for (const r of floorRows) {
+      const norm = normalizeText(r.nom_produit);
+      if (norm.includes('COUV')) couv += r.qte_total;
+      else if (norm.includes('BAC')) bac += r.qte_total;
+    }
+    return { couv, bac, isCalculated: true };
+  }, [activeFloor, floorRows]);
+
   // Group stock lines sharing the exact same emplacement for row_nbre_p / row_capacity pal.
   const emplacementCapMap = useMemo(
     () => buildEmplacementCapacityMap(floorRows),
@@ -333,10 +350,10 @@ export function EntrepotsScreen({ onEditRow }: EntrepotsScreenProps) {
               <div className="min-w-0">
                 <div className="text-xs font-medium text-sky-300">Somme Couvercles</div>
                 <div className="cad-blueprint-title text-2xl sm:text-3xl font-bold text-white font-mono tabular-nums mt-1.5">
-                  {formatNumberFR(activeFloor.somme_couv)}
+                  {formatNumberFR(floorKpis.couv)}
                 </div>
                 <div className="text-[11px] text-slate-400 font-mono mt-0.5 truncate">
-                  somme_couv · u.
+                  {floorKpis.isCalculated ? 'Calculé · u.' : 'somme_couv · u.'}
                 </div>
               </div>
               <ProductIcon name="COUV L4 NOIRE A/Q" size={48} className="hidden sm:block" />
@@ -346,10 +363,10 @@ export function EntrepotsScreen({ onEditRow }: EntrepotsScreenProps) {
               <div className="min-w-0">
                 <div className="text-xs font-medium text-emerald-300">Somme Bacs</div>
                 <div className="cad-blueprint-title text-2xl sm:text-3xl font-bold text-white font-mono tabular-nums mt-1.5">
-                  {formatNumberFR(activeFloor.somme_bac)}
+                  {formatNumberFR(floorKpis.bac)}
                 </div>
                 <div className="text-[11px] text-slate-400 font-mono mt-0.5 truncate">
-                  somme_bac · u.
+                  {floorKpis.isCalculated ? 'Calculé · u.' : 'somme_bac · u.'}
                 </div>
               </div>
               <ProductIcon name="BAC L3 BLEU A/T" size={48} className="hidden sm:block" />

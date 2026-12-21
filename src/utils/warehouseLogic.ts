@@ -30,6 +30,14 @@ export function parseCodeLotTimestamp(codeLot: string): number {
   const yy = parseInt(padded.slice(4, 6), 10);
   if (dd < 1 || dd > 31 || mm < 1 || mm > 12) return Number.POSITIVE_INFINITY;
   const fullYear = yy >= 70 ? 1900 + yy : 2000 + yy;
+  const check = new Date(fullYear, mm - 1, dd);
+  if (
+    check.getFullYear() !== fullYear ||
+    check.getMonth() !== mm - 1 ||
+    check.getDate() !== dd
+  ) {
+    return Number.POSITIVE_INFINITY;
+  }
   return fullYear * 10000 + mm * 100 + dd;
 }
 
@@ -66,11 +74,13 @@ const SYNONYM_MAP: Record<string, string[]> = {
   FABCOM: ['FB', 'FABCOM'],
   NT: ['NT', 'NEW TECH', 'NEWTECH'],
   NEWTECH: ['NT', 'NEW TECH', 'NEWTECH'],
-  OEIL: ['OEIL', 'A/OEIL', 'A/Q'],
-  AQ: ['A/Q', 'AQ', 'OEIL', 'A/OEIL'],
-  'A/Q': ['A/Q', 'AQ', 'OEIL', 'A/OEIL'],
-  SQ: ['S/Q', 'SQ'],
-  'S/Q': ['S/Q', 'SQ'],
+  OEIL: ['A/OEIL', 'AVEC OEIL', 'A/Q', 'VOYANT'],
+  AQ: ['A/Q', 'AQ', 'A/OEIL', 'AVEC OEIL'],
+  'A/Q': ['A/Q', 'AQ', 'A/OEIL', 'AVEC OEIL'],
+  'A/OEIL': ['A/OEIL', 'AVEC OEIL', 'A/Q', 'AQ'],
+  SQ: ['S/Q', 'SQ', 'S/OEIL', 'SANS OEIL'],
+  'S/Q': ['S/Q', 'SQ', 'S/OEIL', 'SANS OEIL'],
+  'S/OEIL': ['S/OEIL', 'SANS OEIL', 'S/Q', 'SQ'],
   AT: ['A/T', 'AT'],
   'A/T': ['A/T', 'AT'],
   ST: ['S/T', 'ST'],
@@ -106,10 +116,21 @@ export function matchesSmartSearch(row: InventoryRow, rawQuery: string): boolean
     const candidates = expandToken(tok);
     return candidates.some((cand) => {
       if (cand.length <= 2) {
-        // Guard short abbreviations like GR/NE/BL so they match whole words or prefixes cleanly
+        // Guard short abbreviations like GR/NE/BL/AT/ST/NT/FB so they strictly match standalone tokens
         const escaped = cand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const re = new RegExp(`(^|[\\s/\\-_.])${escaped}([\\s/\\-_.]|$)`);
-        return re.test(haystack) || haystack.includes(cand);
+        const re = new RegExp(`(^|[\\s/\\-_.,()])${escaped}([\\s/\\-_.,()]|$)`);
+        return re.test(haystack);
+      }
+      if (cand === 'A/Q' || cand === 'S/Q') {
+        const escaped = cand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`(^|[\\s/\\-_.,()])${escaped}([\\s/\\-_.,()]|$)`);
+        return re.test(haystack);
+      }
+      if (cand === 'S/OEIL') {
+        return /S\s*\/\s*OEIL/.test(haystack);
+      }
+      if (cand === 'A/OEIL') {
+        return /A\s*\/\s*OEIL/.test(haystack);
       }
       return haystack.includes(cand);
     });

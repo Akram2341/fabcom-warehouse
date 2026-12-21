@@ -69,7 +69,7 @@ export function HistoriqueScreen() {
         ) : (
           <div className="space-y-2.5">
             {history.map((entry) => {
-              const badge = ACTION_LABELS[entry.action];
+              const badge = ACTION_LABELS[entry.action] || ACTION_LABELS.MODIFICATION;
               const deltaPositive = (entry.delta_unites ?? 0) > 0;
               const deltaNegative = (entry.delta_unites ?? 0) < 0;
               return (

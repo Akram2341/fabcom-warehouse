@@ -103,6 +103,20 @@ export interface UpdateStockPayload {
   new_ajout: number;
 }
 
+export interface SaveCommandePayload {
+  type: 'save_commande';
+  id: string;
+  worker: string;
+  warehouse: string;
+  client_or_ref: string;
+  items: Array<{
+    nom_produit: string;
+    quantite_demandee?: number;
+    note?: string;
+  }>;
+  status: 'en_cours' | 'termine';
+}
+
 export interface ProductionLineItem {
   id: string;
   nom_produit: string;
@@ -113,6 +127,7 @@ export interface ProductionLineItem {
 export interface ProductionRequest {
   id: string;
   destination: string;
+  warehouse?: string;
   items: ProductionLineItem[];
   status: 'en_cours' | 'termine';
   createdBy: string;

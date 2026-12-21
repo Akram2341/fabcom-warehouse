@@ -82,6 +82,18 @@ export function detectProductMeta(nomProduit: string): ProductMeta {
   const norm = normalizeText(nomProduit);
   const colorKey = detectColor(norm);
 
+  if (/\bCOUV(ERCLE)?\b/.test(norm)) {
+    const isSansOeil = /S\s*\/\s*Q|\bSQ\b|S\s*\/\s*OEIL|SANS\s+OEIL/.test(norm);
+    const hasOeil =
+      !isSansOeil && /A\s*\/\s*Q|\bAQ\b|A\s*\/\s*OEIL|AVEC\s+OEIL|\bOEIL\b|\bVOYANT\b/.test(norm);
+    return {
+      type: 'COUV',
+      colorKey,
+      hasTalon: false,
+      hasOeil,
+      variantLabel: hasOeil ? 'A/Q · Avec œil' : 'S/Q · Sans œil',
+    };
+  }
   if (/\bBOUCHONS?\b/.test(norm)) {
     return { type: 'BOUCHON', colorKey, hasTalon: false, hasOeil: false, variantLabel: `Bouchon ${colorKey}` };
   }
@@ -93,16 +105,6 @@ export function detectProductMeta(nomProduit: string): ProductMeta {
   }
   if (/\b(ETIQUETTES?|PASTILLES?)\b/.test(norm)) {
     return { type: 'ETIQUETTE', colorKey, hasTalon: false, hasOeil: false, variantLabel: 'Étiquettes & Pastilles' };
-  }
-  if (/\bCOUV(ERCLE)?\b/.test(norm)) {
-    const hasOeil = /A\/Q|\bAQ\b|A\/OEIL|\bOEIL\b|\bVOYANT\b/.test(norm) && !/S\/Q|\bSQ\b/.test(norm);
-    return {
-      type: 'COUV',
-      colorKey,
-      hasTalon: false,
-      hasOeil,
-      variantLabel: hasOeil ? 'A/Q · Avec œil' : 'S/Q · Sans œil',
-    };
   }
   if (/\b(OEIL|VOYANT)\b/.test(norm)) {
     return { type: 'OEIL_MAGIQUE', colorKey, hasTalon: false, hasOeil: true, variantLabel: 'Œil magique optique' };
