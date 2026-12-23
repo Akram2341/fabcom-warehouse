@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useDeferredValue, useMemo, useState } from 'react';
 import { AlertCircle, Pencil, Search } from 'lucide-react';
 import { ProductIcon } from '../components/ProductIcon';
 import { useWarehouse } from '../context/WarehouseContext';
@@ -50,6 +50,7 @@ export function EmplacementsScreen({
 }: EmplacementsScreenProps) {
   const { inventory, sheetsStatus } = useWarehouse();
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [filter, setFilter] = useState<EmplacementFilter>(initialFilter);
 
   // Group ALL inventory items by unique emplacement so capacity is counted once per row (Math.max of capacite_max)
@@ -121,9 +122,9 @@ export function EmplacementsScreen({
 
   const consolidationGroups = useMemo(() => {
     const groups = buildConsolidationGroups(inventory);
-    if (!search.trim()) return groups;
-    return groups.filter((g) => g.locations.some((loc) => matchesSmartSearch(loc, search)));
-  }, [inventory, search]);
+    if (!deferredSearch.trim()) return groups;
+    return groups.filter((g) => g.locations.some((loc) => matchesSmartSearch(loc, deferredSearch)));
+  }, [inventory, deferredSearch]);
 
   const sameLotKeys = useMemo(() => {
     const set = new Set<string>();
@@ -135,14 +136,14 @@ export function EmplacementsScreen({
 
   const filteredGroups = useMemo(() => {
     return allEmplacementGroups.filter((g) => {
-      if (search.trim() && !g.items.some((r) => matchesSmartSearch(r, search))) {
+      if (deferredSearch.trim() && !g.items.some((r) => matchesSmartSearch(r, deferredSearch))) {
         return false;
       }
       if (filter === 'surplus') return g.isFullOrOver;
       if (filter === 'same_lot') return sameLotKeys.has(g.key);
       return true;
     });
-  }, [allEmplacementGroups, search, filter, sameLotKeys]);
+  }, [allEmplacementGroups, deferredSearch, filter, sameLotKeys]);
 
   return (
     <div className="space-y-5">
@@ -349,153 +350,160 @@ export function EmplacementsScreen({
           </div>
         ) : (
           <div className="space-y-3">
-            {filteredGroups.map((group) => {
-              const primary = group.items[0];
-
-              return (
-                <article
-                  key={group.key}
-                  className={`rounded-2xl p-4 sm:p-5 space-y-3 ${
-                    group.isFullOrOver
-                      ? 'cad-card-danger'
-                      : group.isEmpty
-                        ? 'bg-[#111521] border border-amber-400/50'
-                        : 'cad-card'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <ProductIcon name={primary.nom_produit} size={46} />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm sm:text-base font-semibold text-white">
-                            {group.code_rangee}
-                          </span>
-                          <span className="text-xs font-mono text-sky-300">
-                            {group.entrepot}
-                            {group.etage ? ` · ${group.etage}` : ''}
-                            {group.zone ? ` · ${group.zone}` : ''}
-                          </span>
-                          {group.items.length > 1 && (
-                            <span className="px-2 py-0.5 rounded bg-sky-400/15 border border-sky-400/35 text-sky-200 text-[11px] font-mono font-semibold">
-                              {group.items.length} lignes
-                            </span>
-                          )}
-                          {group.isEmpty && (
-                            <span className="px-2 py-0.5 rounded bg-amber-400 text-[#0A1324] text-[11px] font-bold tracking-wide">
-                              EMPLACEMENT VIDE
-                            </span>
-                          )}
-                          {group.isFullOrOver && (
-                            <span className="px-2 py-0.5 rounded bg-red-500 text-white text-[11px] font-bold tracking-wide">
-                              {group.isOver ? 'SURCHARGE' : 'PLEIN'}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs text-slate-400 mt-0.5">
-                          {group.items.length === 1 ? (
-                            <>
-                              {primary.nom_produit} · Lot {formatCodeLotDate(primary.code_lot)}
-                            </>
-                          ) : (
-                            <>
-                              {group.items.length} lots / articles regroupés dans cet emplacement
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-3 shrink-0">
-                      <div className="text-right font-mono tabular-nums">
-                        <div
-                          className={`text-sm font-bold ${
-                            group.isFullOrOver ? 'text-red-300' : 'text-white'
-                          }`}
-                        >
-                          {group.usedPallets} / {group.rowCapacity} pal.
-                        </div>
-                        <div className="text-xs text-slate-400">
-                          {formatNumberFR(group.totalUnits)} u.
-                          {group.freePallets > 0 && (
-                            <span className="text-emerald-300 ml-1.5">
-                              (+{group.freePallets} libres)
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      {group.items.length === 1 && (
-                        <button
-                          type="button"
-                          onClick={() => onEditRow(primary)}
-                          className="h-9 px-3 rounded-xl bg-sky-400/12 border border-sky-400/35 hover:bg-sky-400/22 text-sky-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Pencil size={13} />
-                          <span className="hidden sm:inline">Modifier</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Occupation Progress Bar */}
-                  <div className="flex items-center gap-3">
-                    <div className="flex-1 h-2 rounded-full bg-slate-800/90 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          group.isFullOrOver
-                            ? 'bg-red-500'
-                            : group.isEmpty
-                              ? 'bg-amber-400/60'
-                              : group.pct >= 85
-                                ? 'bg-amber-400'
-                                : 'bg-gradient-to-r from-sky-400 to-emerald-400'
-                        }`}
-                        style={{ width: `${group.isEmpty ? 0 : group.pct}%` }}
-                      />
-                    </div>
-                    <span className="text-xs font-mono tabular-nums text-slate-300 w-11 text-right">
-                      {group.rawPct}%
-                    </span>
-                  </div>
-
-                  {/* Breakdown when multiple stock lines share the same emplacement */}
-                  {group.items.length > 1 && (
-                    <div className="divide-y divide-sky-400/12 border-t border-sky-400/15 pt-1">
-                      {group.items.map((item) => (
-                        <div
-                          key={item.id}
-                          className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <span className="font-medium text-slate-100">{item.nom_produit}</span>
-                            <span className="text-slate-500 mx-1.5">·</span>
-                            <span className="font-mono text-amber-200/90">
-                              Lot {formatCodeLotDate(item.code_lot)}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums">
-                            <span className="text-sky-300 font-semibold">{item.nbre_de_p} pal.</span>
-                            <span className="text-slate-400">{formatNumberFR(item.qte_total)} u.</span>
-                            <button
-                              type="button"
-                              onClick={() => onEditRow(item)}
-                              aria-label={`Modifier ${item.nom_produit}`}
-                              className="h-7 px-2.5 rounded-lg bg-sky-400/12 border border-sky-400/35 hover:bg-sky-400/22 text-sky-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Pencil size={11} />
-                              <span>Modifier</span>
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </article>
-              );
-            })}
+            {filteredGroups.map((group) => (
+              <EmplacementCard key={group.key} group={group} onEditRow={onEditRow} />
+            ))}
           </div>
         )}
       </section>
     </div>
   );
 }
+
+const EmplacementCard = memo(function EmplacementCard({
+  group,
+  onEditRow,
+}: {
+  group: EmplacementGroup;
+  onEditRow: (row: InventoryRow) => void;
+}) {
+  const primary = group.items[0];
+
+  return (
+    <article
+      className={`rounded-2xl p-4 sm:p-5 space-y-3 ${
+        group.isFullOrOver
+          ? 'cad-card-danger'
+          : group.isEmpty
+            ? 'bg-[#111521] border border-amber-400/50'
+            : 'cad-card'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <ProductIcon name={primary.nom_produit} size={46} />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm sm:text-base font-semibold text-white">
+                {group.code_rangee}
+              </span>
+              <span className="text-xs font-mono text-sky-300">
+                {group.entrepot}
+                {group.etage ? ` · ${group.etage}` : ''}
+                {group.zone ? ` · ${group.zone}` : ''}
+              </span>
+              {group.items.length > 1 && (
+                <span className="px-2 py-0.5 rounded bg-sky-400/15 border border-sky-400/35 text-sky-200 text-[11px] font-mono font-semibold">
+                  {group.items.length} lignes
+                </span>
+              )}
+              {group.isEmpty && (
+                <span className="px-2 py-0.5 rounded bg-amber-400 text-[#0A1324] text-[11px] font-bold tracking-wide">
+                  EMPLACEMENT VIDE
+                </span>
+              )}
+              {group.isFullOrOver && (
+                <span className="px-2 py-0.5 rounded bg-red-500 text-white text-[11px] font-bold tracking-wide">
+                  {group.isOver ? 'SURCHARGE' : 'PLEIN'}
+                </span>
+              )}
+            </div>
+            <div className="text-xs text-slate-400 mt-0.5">
+              {group.items.length === 1 ? (
+                <>
+                  {primary.nom_produit} · Lot {formatCodeLotDate(primary.code_lot)}
+                </>
+              ) : (
+                <>
+                  {group.items.length} lots / articles regroupés dans cet emplacement
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="text-right font-mono tabular-nums">
+            <div
+              className={`text-sm font-bold ${
+                group.isFullOrOver ? 'text-red-300' : 'text-white'
+              }`}
+            >
+              {group.usedPallets} / {group.rowCapacity} pal.
+            </div>
+            <div className="text-xs text-slate-400">
+              {formatNumberFR(group.totalUnits)} u.
+              {group.freePallets > 0 && (
+                <span className="text-emerald-300 ml-1.5">
+                  (+{group.freePallets} libres)
+                </span>
+              )}
+            </div>
+          </div>
+          {group.items.length === 1 && (
+            <button
+              type="button"
+              onClick={() => onEditRow(primary)}
+              className="h-9 px-3 rounded-xl bg-sky-400/12 border border-sky-400/35 hover:bg-sky-400/22 text-sky-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Pencil size={13} />
+              <span className="hidden sm:inline">Modifier</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <div className="flex-1 h-2 rounded-full bg-slate-800/90 overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all ${
+              group.isFullOrOver
+                ? 'bg-red-500'
+                : group.isEmpty
+                  ? 'bg-amber-400/60'
+                  : group.pct >= 85
+                    ? 'bg-amber-400'
+                    : 'bg-gradient-to-r from-sky-400 to-emerald-400'
+            }`}
+            style={{ width: `${group.isEmpty ? 0 : group.pct}%` }}
+          />
+        </div>
+        <span className="text-xs font-mono tabular-nums text-slate-300 w-11 text-right">
+          {group.rawPct}%
+        </span>
+      </div>
+
+      {group.items.length > 1 && (
+        <div className="divide-y divide-sky-400/12 border-t border-sky-400/15 pt-1">
+          {group.items.map((item) => (
+            <div
+              key={item.id}
+              className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+            >
+              <div className="min-w-0 flex-1">
+                <span className="font-medium text-slate-100">{item.nom_produit}</span>
+                <span className="text-slate-500 mx-1.5">·</span>
+                <span className="font-mono text-amber-200/90">
+                  Lot {formatCodeLotDate(item.code_lot)}
+                </span>
+              </div>
+              <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums">
+                <span className="text-sky-300 font-semibold">{item.nbre_de_p} pal.</span>
+                <span className="text-slate-400">{formatNumberFR(item.qte_total)} u.</span>
+                <button
+                  type="button"
+                  onClick={() => onEditRow(item)}
+                  aria-label={`Modifier ${item.nom_produit}`}
+                  className="h-7 px-2.5 rounded-lg bg-sky-400/12 border border-sky-400/35 hover:bg-sky-400/22 text-sky-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Pencil size={11} />
+                  <span>Modifier</span>
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </article>
+  );
+});

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { normalizeText } from '../utils/warehouseLogic';
 
 export type ProductColorKey = 'BLANC' | 'BLEU' | 'GRIS' | 'NOIRE';
@@ -128,7 +128,11 @@ interface ProductIconProps {
   className?: string;
 }
 
-export function ProductIcon({ name, size = 48, className = '' }: ProductIconProps) {
+export const ProductIcon = memo(function ProductIcon({
+  name,
+  size = 48,
+  className = '',
+}: ProductIconProps) {
   const meta = useMemo(() => detectProductMeta(name), [name]);
   const c = PALETTES[meta.colorKey];
 
@@ -455,4 +459,4 @@ export function ProductIcon({ name, size = 48, className = '' }: ProductIconProp
       )}
     </svg>
   );
-}
+});

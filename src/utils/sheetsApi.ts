@@ -2,7 +2,6 @@ import type {
   AuditAction,
   HistoryLogEntry,
   InventoryRow,
-  MapGridInputCell,
   ProductionLineItem,
   ProductionRequest,
   SaveCommandePayload,
@@ -111,7 +110,7 @@ function normalizeAction(raw: string): AuditAction {
 export async function fetchGoogleSheetsData(url: string): Promise<SheetsFetchResult> {
   let response: Response;
   try {
-    response = await fetch(url, { redirect: 'follow' });
+    response = await fetch(url, { redirect: 'follow', cache: 'no-store' });
   } catch (err) {
     console.error('[Google Sheets GET] Network/CORS error:', err, { url });
     const detail = err instanceof Error ? err.message : String(err);
@@ -212,18 +211,12 @@ export async function fetchGoogleSheetsData(url: string): Promise<SheetsFetchRes
           })
           .filter(Boolean);
 
-        const rawGrid = Array.isArray(fObj.map_grid) ? fObj.map_grid : undefined;
-        const mapGrid: MapGridInputCell[][] | undefined = rawGrid
-          ? rawGrid.map((row) => (Array.isArray(row) ? (row as MapGridInputCell[]) : []))
-          : undefined;
-
         tabLookup.set(normalizeText(tabName), { warehouse: name, floor: floorName });
 
         return {
           tab_name: tabName,
           floor_name: floorName,
           zones: zones.length > 0 ? zones : undefined,
-          map_grid: mapGrid,
           map_url: mapUrl,
           somme_couv: sommeCouv,
           somme_bac: sommeBac,
@@ -336,7 +329,7 @@ export async function fetchGoogleSheetsData(url: string): Promise<SheetsFetchRes
       if (toStringVal(hObj.floor)) detailsParts.push(toStringVal(hObj.floor));
 
       return {
-        id: `gs_hist_${idx}_${makeId('h')}`,
+        id: `gs_hist_${idx}_${iso}_${normalizeText(rawAction)}`,
         action: normalizeAction(rawAction),
         nom_produit: toStringVal(hObj.item_type || hObj.type_produit || hObj.nom_produit || hObj.produit || 'STOCK'),
         entrepot: toStringVal(hObj.warehouse || hObj.entrepot) || undefined,

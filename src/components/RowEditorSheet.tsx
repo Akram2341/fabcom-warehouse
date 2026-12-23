@@ -47,23 +47,19 @@ export function RowEditorSheet({ row, onClose, onSave, onEmpty }: RowEditorSheet
   const isSurplus = capaciteMax > 0 && nbreDeP > capaciteMax;
   const isSheetLinked = Boolean(row.tab_name && row.row_num !== undefined);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!nomProduit.trim() || saving) return;
     setSaving(true);
-    try {
-      await onSave(row.id, {
-        nom_produit: nomProduit,
-        code_lot: codeLot,
-        qte_par_palette: qteParPalette,
-        nbre_de_p: nbreDeP,
-        ajout_pieces: ajoutPieces,
-        capacite_max: capaciteMax,
-      });
-      onClose();
-    } finally {
-      setSaving(false);
-    }
+    void onSave(row.id, {
+      nom_produit: nomProduit,
+      code_lot: codeLot,
+      qte_par_palette: qteParPalette,
+      nbre_de_p: nbreDeP,
+      ajout_pieces: ajoutPieces,
+      capacite_max: capaciteMax,
+    });
+    onClose();
   };
 
   return (
@@ -251,14 +247,10 @@ export function RowEditorSheet({ row, onClose, onSave, onEmpty }: RowEditorSheet
           <button
             type="button"
             disabled={saving}
-            onClick={async () => {
+            onClick={() => {
               setSaving(true);
-              try {
-                await onEmpty(row.id);
-                onClose();
-              } finally {
-                setSaving(false);
-              }
+              void onEmpty(row.id);
+              onClose();
             }}
             className="h-11 px-4 rounded-xl border border-amber-400/50 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200 text-sm font-medium flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
           >

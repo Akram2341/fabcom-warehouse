@@ -26,28 +26,10 @@ export interface SessionUser {
   role: UserRole;
 }
 
-export interface MapGridCell {
-  text?: string;
-  label?: string;
-  value?: string;
-  name?: string;
-  zone?: string;
-  bg?: string;
-  color?: string;
-  background?: string;
-  fill?: string;
-  hex?: string;
-  colSpan?: number;
-  rowSpan?: number;
-}
-
-export type MapGridInputCell = string | MapGridCell | null | undefined;
-
 export interface WarehouseFloor {
   tab_name: string;
   floor_name: string; // "" for single-floor warehouses (e.g., ZAKOURA)
   zones?: string[];
-  map_grid?: MapGridInputCell[][];
   map_url?: string;
   somme_couv: number;
   somme_bac: number;
@@ -97,8 +79,11 @@ export interface UpdateStockPayload {
   warehouse: string;
   floor: string;
   emplacement: string;
+  new_type: string;
   item_type: string;
+  new_code_lot: string;
   code_lot: string;
+  new_qte_p: number;
   new_nbre_p: number;
   new_ajout: number;
 }

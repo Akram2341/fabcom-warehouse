@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AppShell } from './components/AppShell';
 import { LoginScreen } from './components/LoginScreen';
 import { RowEditorSheet } from './components/RowEditorSheet';
@@ -18,11 +18,18 @@ import { UtilisateursScreen } from './screens/UtilisateursScreen';
 import type { InventoryRow, ScreenId } from './types/warehouse';
 
 function WarehouseApp() {
-  const { ready, session, updateInventoryRow, emptyInventoryRow } = useWarehouse();
+  const { ready, session, updateInventoryRow, emptyInventoryRow, setModalOpen } = useWarehouse();
   const [activeScreen, setActiveScreen] = useState<ScreenId>('home');
   const [searchPrefill, setSearchPrefill] = useState('');
   const [emplacementFilter, setEmplacementFilter] = useState<EmplacementFilter>('all');
   const [editingRow, setEditingRow] = useState<InventoryRow | null>(null);
+
+  useEffect(() => {
+    setModalOpen('row_editor', editingRow !== null);
+    return () => setModalOpen('row_editor', false);
+  }, [editingRow, setModalOpen]);
+
+  const handleCloseEditor = useCallback(() => setEditingRow(null), []);
 
   if (!ready) {
     return (
@@ -82,7 +89,7 @@ function WarehouseApp() {
 
       <RowEditorSheet
         row={editingRow}
-        onClose={() => setEditingRow(null)}
+        onClose={handleCloseEditor}
         onSave={updateInventoryRow}
         onEmpty={emptyInventoryRow}
       />

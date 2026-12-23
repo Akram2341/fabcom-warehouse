@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Layers, Pencil, Search, Warehouse as WarehouseIcon, X } from 'lucide-react';
 import { detectProductMeta, ProductIcon } from '../components/ProductIcon';
 import { useWarehouse } from '../context/WarehouseContext';
@@ -25,6 +25,7 @@ const SYNONYM_HINTS = ['BAC L3 GR', 'COUV L4 NE A/Q', 'BL', 'OEIL', 'BOUCHONS', 
 export function RechercheScreen({ initialQuery = '', onEditRow }: RechercheScreenProps) {
   const { inventory, warehouses } = useWarehouse();
   const [query, setQuery] = useState(initialQuery);
+  const deferredQuery = useDeferredValue(query);
   const [warehouseFilter, setWarehouseFilter] = useState<string>('ALL');
   const [floorFilter, setFloorFilter] = useState<string>('ALL');
 
@@ -117,7 +118,7 @@ export function RechercheScreen({ initialQuery = '', onEditRow }: RechercheScree
           normalizeText(row.etage) === normalizeText(activeFloorOption.label);
         if (!tabMatch && !floorMatch) return false;
       }
-      return matchesSmartSearch(row, query);
+      return matchesSmartSearch(row, deferredQuery);
     });
 
     // Strict FIFO sorting by DDMMYY code_lot across the selected scope; 0-quantity rows pushed to bottom
@@ -130,7 +131,7 @@ export function RechercheScreen({ initialQuery = '', onEditRow }: RechercheScree
       if (ta !== tb) return ta - tb;
       return a.nom_produit.localeCompare(b.nom_produit);
     });
-  }, [inventory, query, warehouseFilter, showFloorFilter, activeFloorOption]);
+  }, [inventory, deferredQuery, warehouseFilter, showFloorFilter, activeFloorOption]);
 
   const fifoTopId = useMemo(() => {
     const firstNonEmpty = results.find(
@@ -266,119 +267,15 @@ export function RechercheScreen({ initialQuery = '', onEditRow }: RechercheScree
               ?.get(normalizeEmplacementKey(row.code_rangee));
             const rowNbreP = rowCap ? rowCap.row_nbre_p : row.nbre_de_p;
             const rowCapacity = rowCap ? rowCap.row_capacity : row.capacite_max;
-            const isOver = rowCapacity > 0 && rowNbreP > rowCapacity;
-            const isFullOrOver = rowCapacity > 0 && rowNbreP >= rowCapacity;
-            const meta = detectProductMeta(row.nom_produit);
-            const parsedEmp = parseEmplacement(row.code_rangee, row.zone);
-            const displayZone = formatZoneDisplayLabel(row.zone || parsedEmp.mainZone);
-
             return (
-              <article
+              <SearchResultCard
                 key={row.id}
-                className={`rounded-2xl p-4 sm:p-5 transition ${
-                  isFifo1
-                    ? 'cad-card-active'
-                    : isFullOrOver
-                      ? 'cad-card-danger'
-                      : isEmpty
-                        ? 'bg-[#101420] border border-slate-700/70 opacity-85'
-                        : 'cad-card'
-                }`}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                    <div className="w-16 h-16 rounded-xl bg-[#040B16] border border-sky-400/20 flex items-center justify-center shrink-0">
-                      <ProductIcon name={row.nom_produit} size={56} />
-                    </div>
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm sm:text-base font-semibold text-white">
-                          {row.nom_produit}
-                        </h3>
-                        {isFifo1 && (
-                          <span className="px-2 py-0.5 rounded bg-amber-400 text-[#040B16] text-[11px] font-bold tracking-wider">
-                            FIFO #1
-                          </span>
-                        )}
-                        {isEmpty && (
-                          <span className="px-2 py-0.5 rounded bg-slate-700 text-amber-200 text-[11px] font-semibold">
-                            VIDE (0)
-                          </span>
-                        )}
-                        {isFullOrOver && (
-                          <span className="px-2 py-0.5 rounded bg-red-500 text-white text-[11px] font-bold tracking-wide">
-                            {isOver ? 'SURCHARGE' : 'PLEIN'}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-                        <span className="font-semibold text-sky-300">{row.entrepot}</span>
-                        {row.etage && (
-                          <span className="px-2 py-0.5 rounded bg-sky-400/15 border border-sky-400/40 text-sky-200 font-semibold text-[11px]">
-                            {row.etage}
-                          </span>
-                        )}
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono text-sky-200">
-                          {displayZone}
-                        </span>
-                        {(row.sub_rack || parsedEmp.subRack) && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/45 font-mono text-[11px] font-bold text-amber-200">
-                              {row.sub_rack || parsedEmp.subRack}
-                            </span>
-                          </>
-                        )}
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono text-slate-400">{row.code_rangee}</span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                        <span className="font-mono tabular-nums text-amber-200/90">
-                          Lot {formatCodeLotDate(row.code_lot)} ({row.code_lot || '—'})
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{meta.variantLabel}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums">
-                          {row.nbre_de_p} pal. × {row.qte_par_palette} + {row.ajout_pieces}
-                        </span>
-                        {rowCapacity > 0 && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span
-                              className={`font-mono tabular-nums font-semibold ${
-                                isFullOrOver ? 'text-red-300' : 'text-sky-200'
-                              }`}
-                            >
-                              {rowNbreP} / {rowCapacity} pal.
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex sm:flex-col items-center sm:items-end justify-between w-full sm:w-auto gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-sky-400/10">
-                    <div className="text-left sm:text-right">
-                      <div className="cad-blueprint-title text-2xl font-bold text-white font-mono tabular-nums">
-                        {formatNumberFR(row.qte_total)}
-                      </div>
-                      <div className="text-xs text-slate-400">unités totales</div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onEditRow(row)}
-                      className="h-10 px-4 rounded-xl bg-sky-400/15 border border-sky-400/45 hover:bg-sky-400/25 text-sky-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Pencil size={14} />
-                      <span>Modifier</span>
-                    </button>
-                  </div>
-                </div>
-              </article>
+                row={row}
+                isFifo1={isFifo1}
+                rowNbreP={rowNbreP}
+                rowCapacity={rowCapacity}
+                onEditRow={onEditRow}
+              />
             );
           })}
         </div>
@@ -386,3 +283,134 @@ export function RechercheScreen({ initialQuery = '', onEditRow }: RechercheScree
     </div>
   );
 }
+
+interface SearchResultCardProps {
+  row: InventoryRow;
+  isFifo1: boolean;
+  rowNbreP: number;
+  rowCapacity: number;
+  onEditRow: (row: InventoryRow) => void;
+}
+
+const SearchResultCard = memo(function SearchResultCard({
+  row,
+  isFifo1,
+  rowNbreP,
+  rowCapacity,
+  onEditRow,
+}: SearchResultCardProps) {
+  const isEmpty = row.qte_total === 0;
+  const isOver = rowCapacity > 0 && rowNbreP > rowCapacity;
+  const isFullOrOver = rowCapacity > 0 && rowNbreP >= rowCapacity;
+  const meta = detectProductMeta(row.nom_produit);
+  const parsedEmp = parseEmplacement(row.code_rangee, row.zone);
+  const displayZone = formatZoneDisplayLabel(row.zone || parsedEmp.mainZone);
+
+  return (
+    <article
+      className={`rounded-2xl p-4 sm:p-5 transition ${
+        isFifo1
+          ? 'cad-card-active'
+          : isFullOrOver
+            ? 'cad-card-danger'
+            : isEmpty
+              ? 'bg-[#101420] border border-slate-700/70 opacity-85'
+              : 'cad-card'
+      }`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0 flex-1">
+          <div className="w-16 h-16 rounded-xl bg-[#040B16] border border-sky-400/20 flex items-center justify-center shrink-0">
+            <ProductIcon name={row.nom_produit} size={56} />
+          </div>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm sm:text-base font-semibold text-white">
+                {row.nom_produit}
+              </h3>
+              {isFifo1 && (
+                <span className="px-2 py-0.5 rounded bg-amber-400 text-[#040B16] text-[11px] font-bold tracking-wider">
+                  FIFO #1
+                </span>
+              )}
+              {isEmpty && (
+                <span className="px-2 py-0.5 rounded bg-slate-700 text-amber-200 text-[11px] font-semibold">
+                  VIDE (0)
+                </span>
+              )}
+              {isFullOrOver && (
+                <span className="px-2 py-0.5 rounded bg-red-500 text-white text-[11px] font-bold tracking-wide">
+                  {isOver ? 'SURCHARGE' : 'PLEIN'}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+              <span className="font-semibold text-sky-300">{row.entrepot}</span>
+              {row.etage && (
+                <span className="px-2 py-0.5 rounded bg-sky-400/15 border border-sky-400/40 text-sky-200 font-semibold text-[11px]">
+                  {row.etage}
+                </span>
+              )}
+              <span aria-hidden="true">·</span>
+              <span className="font-mono text-sky-200">
+                {displayZone}
+              </span>
+              {(row.sub_rack || parsedEmp.subRack) && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/45 font-mono text-[11px] font-bold text-amber-200">
+                    {row.sub_rack || parsedEmp.subRack}
+                  </span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span className="font-mono text-slate-400">{row.code_rangee}</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+              <span className="font-mono tabular-nums text-amber-200/90">
+                Lot {formatCodeLotDate(row.code_lot)} ({row.code_lot || '—'})
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{meta.variantLabel}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                {row.nbre_de_p} pal. × {row.qte_par_palette} + {row.ajout_pieces}
+              </span>
+              {rowCapacity > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className={`font-mono tabular-nums font-semibold ${
+                      isFullOrOver ? 'text-red-300' : 'text-sky-200'
+                    }`}
+                  >
+                    {rowNbreP} / {rowCapacity} pal.
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex sm:flex-col items-center sm:items-end justify-between w-full sm:w-auto gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-sky-400/10">
+          <div className="text-left sm:text-right">
+            <div className="cad-blueprint-title text-2xl font-bold text-white font-mono tabular-nums">
+              {formatNumberFR(row.qte_total)}
+            </div>
+            <div className="text-xs text-slate-400">unités totales</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onEditRow(row)}
+            className="h-10 px-4 rounded-xl bg-sky-400/15 border border-sky-400/45 hover:bg-sky-400/25 text-sky-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Pencil size={14} />
+            <span>Modifier</span>
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+});

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -24,10 +24,23 @@ interface HomeScreenProps {
 }
 
 export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
-  const { inventory, orders, warehouses, session, createProductionOrder, markOrderDone } = useWarehouse();
+  const {
+    inventory,
+    orders,
+    warehouses,
+    session,
+    createProductionOrder,
+    markOrderDone,
+    setModalOpen,
+  } = useWarehouse();
   const isAdmin = session?.role === 'admin';
 
   const [showOrderModal, setShowOrderModal] = useState(false);
+
+  useEffect(() => {
+    setModalOpen('new_order', showOrderModal);
+    return () => setModalOpen('new_order', false);
+  }, [showOrderModal, setModalOpen]);
   const [destination, setDestination] = useState('');
   const [orderWarehouse, setOrderWarehouse] = useState('');
   const [savingOrder, setSavingOrder] = useState(false);

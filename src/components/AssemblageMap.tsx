@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import type { InventoryRow } from '../types/warehouse';
 import {
   computeZoneStats,
@@ -34,7 +34,11 @@ interface AssemblageMapProps {
   onSelectZone: (zone: string | null) => void;
 }
 
-export function AssemblageMap({ rows, selectedZone, onSelectZone }: AssemblageMapProps) {
+export const AssemblageMap = memo(function AssemblageMap({
+  rows,
+  selectedZone,
+  onSelectZone,
+}: AssemblageMapProps) {
   const zoneStats = useMemo(() => {
     const map = new Map<string, ZoneCapacityStats>();
     for (const z of ZONES) {
@@ -260,4 +264,4 @@ export function AssemblageMap({ rows, selectedZone, onSelectZone }: AssemblageMa
       </div>
     </div>
   );
-}
+});

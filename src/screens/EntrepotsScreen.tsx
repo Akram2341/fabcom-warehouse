@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Layers,
@@ -475,132 +475,19 @@ export function EntrepotsScreen({ onEditRow }: EntrepotsScreenProps) {
           ) : (
             <div className="space-y-2.5">
               {displayedRows.map((row) => {
-                const meta = detectProductMeta(row.nom_produit);
-                const parsedEmp = parseEmplacement(row.code_rangee, row.zone);
-                const displayZone = formatZoneDisplayLabel(row.zone || parsedEmp.mainZone);
-                const displayZoneRow =
-                  row.zone_row || (parsedEmp.subRack ? `Row ${parsedEmp.subRack}` : null);
-                const isEmpty = row.qte_total === 0;
-                const rowCap = emplacementCapMap.get(normalizeEmplacementKey(row.code_rangee));
-                const rowNbreP = rowCap ? rowCap.row_nbre_p : row.nbre_de_p;
-                const rowCapacity = rowCap ? rowCap.row_capacity : row.capacite_max;
-                const lineCount = rowCap ? rowCap.line_count : 1;
-                const isOver = rowCapacity > 0 && rowNbreP > rowCapacity;
-                const isFullOrOver = rowCapacity > 0 && rowNbreP >= rowCapacity;
-
+                const cap = emplacementCapMap.get(normalizeEmplacementKey(row.code_rangee));
+                const rowNbreP = cap ? cap.row_nbre_p : row.nbre_de_p;
+                const rowCapacity = cap ? cap.row_capacity : row.capacite_max;
+                const lineCount = cap ? cap.line_count : 1;
                 return (
-                  <article
+                  <FloorStockCard
                     key={row.id}
-                    className={`rounded-2xl p-4 transition ${
-                      isFullOrOver
-                        ? 'cad-card-danger'
-                        : isEmpty
-                          ? 'bg-[#13151F] border border-amber-400/55 shadow-[0_0_16px_-8px_rgba(245,158,11,0.35)]'
-                          : 'cad-card'
-                    }`}
-                  >
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                      {/* Left: 3D Icon + zone + zone_row + emplacement + type + code_lot + note */}
-                      <div className="flex items-start gap-3 min-w-0 flex-1">
-                        <div className="w-14 h-14 rounded-xl bg-[#040B16] border border-sky-400/20 flex items-center justify-center shrink-0">
-                          <ProductIcon name={row.nom_produit} size={46} />
-                        </div>
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="px-2 py-0.5 rounded bg-sky-400/15 border border-sky-400/40 font-mono text-xs font-bold text-sky-200">
-                              {displayZone}
-                            </span>
-                            {displayZoneRow && (
-                              <span className="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/50 font-mono text-xs font-bold text-amber-200">
-                                {displayZoneRow}
-                              </span>
-                            )}
-                            <span className="text-sm sm:text-base font-semibold text-white">
-                              {row.nom_produit}
-                            </span>
-                            {isEmpty && (
-                              <span className="px-2 py-0.5 rounded bg-amber-400 text-[#040B16] text-[11px] font-bold tracking-wide">
-                                VIDE (0)
-                              </span>
-                            )}
-                            {isFullOrOver && (
-                              <span className="px-2 py-0.5 rounded bg-red-500 text-white text-[11px] font-bold tracking-wide">
-                                {isOver ? 'SURCHARGE' : 'PLEIN'}
-                              </span>
-                            )}
-                            {row.note && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-500/15 border border-red-400/50 text-red-200 text-[11px] font-semibold">
-                                <StickyNote size={11} />
-                                <span>{row.note}</span>
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
-                            <span className="font-mono text-slate-200">{row.code_rangee}</span>
-                            <span aria-hidden="true">·</span>
-                            <span
-                              className={`font-mono tabular-nums font-semibold ${
-                                isFullOrOver ? 'text-red-300' : 'text-sky-200'
-                              }`}
-                            >
-                              {rowCapacity > 0
-                                ? `${rowNbreP} / ${rowCapacity} pal.`
-                                : `${rowNbreP} pal.`}
-                              {lineCount > 1 ? ` (${lineCount} lignes)` : ''}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono tabular-nums text-amber-200/90">
-                              Lot : {formatCodeLotDate(row.code_lot)}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span>{meta.variantLabel}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Right: qte_p, nbre_p, ajout, qte_total & Edit button */}
-                      <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 pt-2.5 md:pt-0 border-t md:border-t-0 border-sky-400/12 shrink-0">
-                        <div className="grid grid-cols-4 gap-3 text-center font-mono tabular-nums">
-                          <div>
-                            <div className="text-[10px] text-slate-500">qte_p</div>
-                            <div className="text-xs font-semibold text-slate-200">
-                              {formatNumberFR(row.qte_par_palette)}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-500">nbre_p</div>
-                            <div className="text-xs font-bold text-sky-300">{row.nbre_de_p}</div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-500">ajout</div>
-                            <div className="text-xs font-semibold text-emerald-300">
-                              {row.ajout_pieces}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-500">qte_total</div>
-                            <div
-                              className={`text-sm font-bold ${
-                                isEmpty ? 'text-amber-300' : 'text-white'
-                              }`}
-                            >
-                              {formatNumberFR(row.qte_total)}
-                            </div>
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => onEditRow(row)}
-                          className="h-9 px-3.5 rounded-xl bg-sky-400/15 border border-sky-400/45 hover:bg-sky-400/25 text-sky-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                        >
-                          <Pencil size={13} />
-                          <span>{isEmpty ? 'Affecter' : 'Modifier'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  </article>
+                    row={row}
+                    rowNbreP={rowNbreP}
+                    rowCapacity={rowCapacity}
+                    lineCount={lineCount}
+                    onEditRow={onEditRow}
+                  />
                 );
               })}
             </div>
@@ -610,3 +497,140 @@ export function EntrepotsScreen({ onEditRow }: EntrepotsScreenProps) {
     </div>
   );
 }
+
+interface FloorStockCardProps {
+  row: InventoryRow;
+  rowNbreP: number;
+  rowCapacity: number;
+  lineCount: number;
+  onEditRow: (row: InventoryRow) => void;
+}
+
+const FloorStockCard = memo(function FloorStockCard({
+  row,
+  rowNbreP,
+  rowCapacity,
+  lineCount,
+  onEditRow,
+}: FloorStockCardProps) {
+  const meta = detectProductMeta(row.nom_produit);
+  const parsedEmp = parseEmplacement(row.code_rangee, row.zone);
+  const displayZone = formatZoneDisplayLabel(row.zone || parsedEmp.mainZone);
+  const displayZoneRow =
+    row.zone_row || (parsedEmp.subRack ? `Row ${parsedEmp.subRack}` : null);
+  const isEmpty = row.qte_total === 0;
+  const isOver = rowCapacity > 0 && rowNbreP > rowCapacity;
+  const isFullOrOver = rowCapacity > 0 && rowNbreP >= rowCapacity;
+
+  return (
+    <article
+      className={`rounded-2xl p-4 transition ${
+        isFullOrOver
+          ? 'cad-card-danger'
+          : isEmpty
+            ? 'bg-[#13151F] border border-amber-400/55 shadow-[0_0_16px_-8px_rgba(245,158,11,0.35)]'
+            : 'cad-card'
+      }`}
+    >
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
+          <div className="w-14 h-14 rounded-xl bg-[#040B16] border border-sky-400/20 flex items-center justify-center shrink-0">
+            <ProductIcon name={row.nom_produit} size={46} />
+          </div>
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2 py-0.5 rounded bg-sky-400/15 border border-sky-400/40 font-mono text-xs font-bold text-sky-200">
+                {displayZone}
+              </span>
+              {displayZoneRow && (
+                <span className="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/50 font-mono text-xs font-bold text-amber-200">
+                  {displayZoneRow}
+                </span>
+              )}
+              <span className="text-sm sm:text-base font-semibold text-white">
+                {row.nom_produit}
+              </span>
+              {isEmpty && (
+                <span className="px-2 py-0.5 rounded bg-amber-400 text-[#040B16] text-[11px] font-bold tracking-wide">
+                  VIDE (0)
+                </span>
+              )}
+              {isFullOrOver && (
+                <span className="px-2 py-0.5 rounded bg-red-500 text-white text-[11px] font-bold tracking-wide">
+                  {isOver ? 'SURCHARGE' : 'PLEIN'}
+                </span>
+              )}
+              {row.note && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-500/15 border border-red-400/50 text-red-200 text-[11px] font-semibold">
+                  <StickyNote size={11} />
+                  <span>{row.note}</span>
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
+              <span className="font-mono text-slate-200">{row.code_rangee}</span>
+              <span aria-hidden="true">·</span>
+              <span
+                className={`font-mono tabular-nums font-semibold ${
+                  isFullOrOver ? 'text-red-300' : 'text-sky-200'
+                }`}
+              >
+                {rowCapacity > 0
+                  ? `${rowNbreP} / ${rowCapacity} pal.`
+                  : `${rowNbreP} pal.`}
+                {lineCount > 1 ? ` (${lineCount} lignes)` : ''}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums text-amber-200/90">
+                Lot : {formatCodeLotDate(row.code_lot)}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{meta.variantLabel}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 pt-2.5 md:pt-0 border-t md:border-t-0 border-sky-400/12 shrink-0">
+          <div className="grid grid-cols-4 gap-3 text-center font-mono tabular-nums">
+            <div>
+              <div className="text-[10px] text-slate-500">qte_p</div>
+              <div className="text-xs font-semibold text-slate-200">
+                {formatNumberFR(row.qte_par_palette)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] text-slate-500">nbre_p</div>
+              <div className="text-xs font-bold text-sky-300">{row.nbre_de_p}</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-slate-500">ajout</div>
+              <div className="text-xs font-semibold text-emerald-300">
+                {row.ajout_pieces}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] text-slate-500">qte_total</div>
+              <div
+                className={`text-sm font-bold ${
+                  isEmpty ? 'text-amber-300' : 'text-white'
+                }`}
+              >
+                {formatNumberFR(row.qte_total)}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onEditRow(row)}
+            className="h-9 px-3.5 rounded-xl bg-sky-400/15 border border-sky-400/45 hover:bg-sky-400/25 text-sky-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Pencil size={13} />
+            <span>{isEmpty ? 'Affecter' : 'Modifier'}</span>
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+});

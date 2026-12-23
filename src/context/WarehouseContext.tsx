@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   INITIAL_HISTORY,
   INITIAL_INVENTORY,
@@ -142,6 +142,7 @@ interface WarehouseContextValue {
   createUserAccount: (username: string, password: string, role: UserRole) => Promise<{ ok: boolean; error?: string }>;
   deleteUserAccount: (userId: string) => void;
   recordExportHistory: (rowCount: number) => void;
+  setModalOpen: (modalKey: string, open: boolean) => void;
 }
 
 const WarehouseContext = createContext<WarehouseContextValue | null>(null);
@@ -167,6 +168,36 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   const [sheetsStatus, setSheetsStatus] = useState<SheetsSyncStatus>('idle');
   const [sheetsError, setSheetsError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const sheetsStatusRef = useRef<SheetsSyncStatus>('idle');
+  sheetsStatusRef.current = sheetsStatus;
+  const isFetchingRef = useRef(false);
+  const mutationEpochRef = useRef(0);
+  const lastMutationMsRef = useRef(0);
+  const lastSyncMsRef = useRef(0);
+  const openModalsRef = useRef<Set<string>>(new Set());
+  const pendingRowEditsRef = useRef<Map<string, { row: InventoryRow; savedAt: number }>>(new Map());
+  const pendingOrderEditsRef = useRef<Map<string, { order: ProductionRequest; savedAt: number }>>(
+    new Map()
+  );
+  const postSaveTimerRef = useRef<number | null>(null);
+  const SAVE_LOCKOUT_MS = 5000;
+
+  const setModalOpen = useCallback((modalKey: string, open: boolean) => {
+    if (open) {
+      openModalsRef.current.add(modalKey);
+    } else {
+      openModalsRef.current.delete(modalKey);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (postSaveTimerRef.current !== null) {
+        window.clearTimeout(postSaveTimerRef.current);
+      }
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -296,23 +327,146 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     async (overrideUrl?: string, silent = false): Promise<boolean> => {
       const targetUrl = (overrideUrl ?? sheetsUrl ?? DEFAULT_SHEETS_WEB_APP_URL).trim();
       if (!targetUrl) return false;
+      if (silent && !overrideUrl) {
+        if (isFetchingRef.current) return false;
+        // Prevent any background refresh from overwriting an edit for 5 seconds after saving
+        if (Date.now() - lastMutationMsRef.current < SAVE_LOCKOUT_MS) return false;
+      }
       if (overrideUrl) {
         setSheetsUrl(targetUrl);
         writeStorage(STORAGE_KEYS.sheetsUrl, targetUrl);
       }
-      setSheetsStatus('loading');
-      setSheetsError(null);
+
+      const startedEpoch = mutationEpochRef.current;
+      isFetchingRef.current = true;
+      // Avoid flickering the status label every 10s during background polls when already connected
+      if (!silent || sheetsStatusRef.current !== 'connected') {
+        setSheetsStatus('loading');
+      }
+      if (!silent) {
+        setSheetsError(null);
+      }
+
       try {
         const result = await fetchGoogleSheetsData(targetUrl);
+
+        // Discard response if the user performed a local edit while this GET was in flight
+        if (startedEpoch !== mutationEpochRef.current) {
+          return false;
+        }
+
+        const nowMs = Date.now();
+        const PENDING_TTL_MS = 25000;
+
+        // Protect any recently saved row edits against stale cached GET reads from Google Sheets
+        let mergedInventory = result.inventory;
+        if (pendingRowEditsRef.current.size > 0) {
+          const pendingEntries = Array.from(pendingRowEditsRef.current.entries());
+          const preservedByKey = new Map<string, InventoryRow>();
+
+          for (const [editId, entry] of pendingEntries) {
+            if (nowMs - entry.savedAt > PENDING_TTL_MS) {
+              pendingRowEditsRef.current.delete(editId);
+              continue;
+            }
+            const serverRow = result.inventory.find(
+              (r) =>
+                r.id === editId ||
+                (entry.row.tab_name &&
+                  entry.row.row_num !== undefined &&
+                  r.tab_name === entry.row.tab_name &&
+                  r.row_num === entry.row.row_num &&
+                  (r.emp_col_1based ?? 1) === (entry.row.emp_col_1based ?? 1))
+            );
+            if (
+              serverRow &&
+              serverRow.nom_produit === entry.row.nom_produit &&
+              serverRow.code_lot === entry.row.code_lot &&
+              serverRow.qte_par_palette === entry.row.qte_par_palette &&
+              serverRow.nbre_de_p === entry.row.nbre_de_p &&
+              serverRow.ajout_pieces === entry.row.ajout_pieces
+            ) {
+              // Google Sheets has caught up with the saved edit
+              pendingRowEditsRef.current.delete(editId);
+            } else {
+              preservedByKey.set(editId, entry.row);
+            }
+          }
+
+          if (preservedByKey.size > 0) {
+            mergedInventory = result.inventory.map((r) => {
+              const direct = preservedByKey.get(r.id);
+              const matched =
+                direct ||
+                Array.from(preservedByKey.values()).find(
+                  (p) =>
+                    p.tab_name &&
+                    p.row_num !== undefined &&
+                    r.tab_name === p.tab_name &&
+                    r.row_num === p.row_num &&
+                    (r.emp_col_1based ?? 1) === (p.emp_col_1based ?? 1)
+                );
+              if (!matched) return r;
+              return {
+                ...r,
+                nom_produit: matched.nom_produit,
+                code_lot: matched.code_lot,
+                qte_par_palette: matched.qte_par_palette,
+                nbre_de_p: matched.nbre_de_p,
+                ajout_pieces: matched.ajout_pieces,
+                capacite_max: matched.capacite_max,
+                qte_total: matched.qte_total,
+                updatedAt: matched.updatedAt,
+                updatedBy: matched.updatedBy,
+              };
+            });
+          }
+        }
+
+        // Protect any recently created/completed orders against stale GET reads
+        let mergedCommandes = result.commandes;
+        if (pendingOrderEditsRef.current.size > 0) {
+          const orderEntries = Array.from(pendingOrderEditsRef.current.entries());
+          const extraOrders: ProductionRequest[] = [];
+          const overrides = new Map<string, ProductionRequest>();
+
+          for (const [orderId, entry] of orderEntries) {
+            if (nowMs - entry.savedAt > PENDING_TTL_MS) {
+              pendingOrderEditsRef.current.delete(orderId);
+              continue;
+            }
+            const serverOrder = result.commandes.find((o) => o.id === orderId);
+            if (serverOrder && serverOrder.status === entry.order.status) {
+              pendingOrderEditsRef.current.delete(orderId);
+            } else if (serverOrder) {
+              overrides.set(orderId, entry.order);
+            } else {
+              extraOrders.push(entry.order);
+            }
+          }
+
+          if (overrides.size > 0 || extraOrders.length > 0) {
+            mergedCommandes = [
+              ...extraOrders,
+              ...result.commandes.map((o) => overrides.get(o.id) || o),
+            ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          }
+        }
+
         setWarehouses(result.warehouses);
-        setInventory(result.inventory);
+        setInventory(mergedInventory);
+        if (pendingRowEditsRef.current.size > 0) {
+          recomputeFloorKpis(mergedInventory);
+        }
         setHistory(result.history);
-        setOrders(result.commandes);
+        setOrders(mergedCommandes);
         setSheetsStatus('connected');
-        setLastSyncAt(new Date().toISOString());
+        setSheetsError(null);
+        lastSyncMsRef.current = nowMs;
+        setLastSyncAt(new Date(nowMs).toISOString());
         if (!silent) {
           showToast(
-            `Google Sheets synchronisé (${result.inventory.length} ligne${result.inventory.length > 1 ? 's' : ''})`
+            `Google Sheets synchronisé (${mergedInventory.length} ligne${mergedInventory.length > 1 ? 's' : ''})`
           );
         }
         return true;
@@ -332,17 +486,45 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           showToast('En attente de connexion Google Sheets');
         }
         return false;
+      } finally {
+        isFetchingRef.current = false;
       }
     },
     [sheetsUrl, showToast]
   );
 
-  // Initial silent sync attempt from the configured Google Sheets Web App URL
+  // Initial silent sync attempt + 10-second automatic live sync across all devices
   useEffect(() => {
     if (!ready) return;
     void syncFromSheets(undefined, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready]);
+
+    const POLL_INTERVAL_MS = 10_000;
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (openModalsRef.current.size > 0) return;
+      if (isFetchingRef.current) return;
+      if (Date.now() - lastMutationMsRef.current < SAVE_LOCKOUT_MS) return;
+      void syncFromSheets(undefined, true);
+    }, POLL_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (openModalsRef.current.size > 0) return;
+      if (isFetchingRef.current) return;
+      if (Date.now() - lastMutationMsRef.current < SAVE_LOCKOUT_MS) return;
+      if (Date.now() - lastSyncMsRef.current > 4000) {
+        void syncFromSheets(undefined, true);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(pollTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [ready, syncFromSheets]);
 
   const pushLog = useCallback(
     (entry: Omit<HistoryLogEntry, 'id' | 'timestamp' | 'user'> & { user?: string }) => {
@@ -445,6 +627,12 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         updatedBy: session?.username || 'UTILISATEUR',
       };
 
+      // Optimistic update immediately + protect edit from background refresh overwrites for >= 5s
+      const nowMs = Date.now();
+      mutationEpochRef.current += 1;
+      lastMutationMsRef.current = nowMs;
+      pendingRowEditsRef.current.set(id, { row: nextRow, savedAt: nowMs });
+
       const nextInventory = inventory.map((r) => (r.id === id ? nextRow : r));
       setInventory(nextInventory);
       recomputeFloorKpis(nextInventory);
@@ -463,10 +651,11 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
             ? 'Rangée vidée (0 unité)'
             : `${nextRow.nbre_de_p} pal. × ${nextRow.qte_par_palette} + ${nextRow.ajout_pieces}`,
       });
-      setLastSyncAt(new Date().toISOString());
+      setLastSyncAt(new Date(nowMs).toISOString());
 
       // Send live POST update_stock to Google Sheets Web App when row is sheet-backed
       if (target.tab_name && target.row_num !== undefined) {
+        showToast('Enregistrement sur Google Sheets…');
         const res = await postGoogleSheetsStockUpdate(sheetsUrl, {
           type: 'update_stock',
           tab_name: target.tab_name,
@@ -476,15 +665,26 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           warehouse: target.entrepot,
           floor: target.etage,
           emplacement: target.code_rangee,
+          new_type: nextRow.nom_produit,
           item_type: nextRow.nom_produit,
+          new_code_lot: nextRow.code_lot,
           code_lot: nextRow.code_lot,
+          new_qte_p: nextRow.qte_par_palette,
           new_nbre_p: nextRow.nbre_de_p,
           new_ajout: nextRow.ajout_pieces,
         });
         if (res.ok) {
+          lastMutationMsRef.current = Date.now();
           setSheetsStatus('connected');
-          showToast('Enregistré sur Google Sheets · actualisation…');
-          void syncFromSheets(undefined, true);
+          showToast('Enregistré sur Google Sheets');
+          if (postSaveTimerRef.current !== null) {
+            window.clearTimeout(postSaveTimerRef.current);
+          }
+          postSaveTimerRef.current = window.setTimeout(() => {
+            if (openModalsRef.current.size === 0) {
+              void syncFromSheets(undefined, true);
+            }
+          }, SAVE_LOCKOUT_MS + 250);
         } else {
           setSheetsError(res.error || 'Échec de synchronisation.');
           showToast(res.error || 'Sauvé localement · erreur Sheets');
@@ -511,6 +711,12 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         updatedBy: session?.username || 'UTILISATEUR',
       };
 
+      // Optimistic update immediately + protect edit from background refresh overwrites for >= 5s
+      const nowMs = Date.now();
+      mutationEpochRef.current += 1;
+      lastMutationMsRef.current = nowMs;
+      pendingRowEditsRef.current.set(id, { row: updated, savedAt: nowMs });
+
       const nextInventory = inventory.map((r) => (r.id === id ? updated : r));
       setInventory(nextInventory);
       recomputeFloorKpis(nextInventory);
@@ -525,9 +731,10 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         delta_unites: delta,
         details: 'Emplacement vidé (0 unité)',
       });
-      setLastSyncAt(new Date().toISOString());
+      setLastSyncAt(new Date(nowMs).toISOString());
 
       if (target.tab_name && target.row_num !== undefined) {
+        showToast('Vidage sur Google Sheets…');
         const res = await postGoogleSheetsStockUpdate(sheetsUrl, {
           type: 'update_stock',
           tab_name: target.tab_name,
@@ -537,14 +744,26 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           warehouse: target.entrepot,
           floor: target.etage,
           emplacement: target.code_rangee,
+          new_type: target.nom_produit,
           item_type: target.nom_produit,
+          new_code_lot: target.code_lot,
           code_lot: target.code_lot,
+          new_qte_p: target.qte_par_palette,
           new_nbre_p: 0,
           new_ajout: 0,
         });
         if (res.ok) {
-          showToast('Emplacement vidé sur Google Sheets · actualisation…');
-          void syncFromSheets(undefined, true);
+          lastMutationMsRef.current = Date.now();
+          setSheetsStatus('connected');
+          showToast('Emplacement vidé sur Google Sheets');
+          if (postSaveTimerRef.current !== null) {
+            window.clearTimeout(postSaveTimerRef.current);
+          }
+          postSaveTimerRef.current = window.setTimeout(() => {
+            if (openModalsRef.current.size === 0) {
+              void syncFromSheets(undefined, true);
+            }
+          }, SAVE_LOCKOUT_MS + 250);
         } else {
           setSheetsError(res.error || 'Échec de synchronisation.');
           showToast(res.error || 'Vidé localement · erreur Sheets');
@@ -710,6 +929,10 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         createdBy: worker,
         createdAt: new Date().toISOString(),
       };
+      const nowOrderMs = Date.now();
+      mutationEpochRef.current += 1;
+      lastMutationMsRef.current = nowOrderMs;
+      pendingOrderEditsRef.current.set(orderId, { order, savedAt: nowOrderMs });
       setOrders((prev) => [order, ...prev]);
       pushLog({
         action: 'COMMANDE',
@@ -734,8 +957,11 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       });
 
       if (res.ok) {
+        lastMutationMsRef.current = Date.now();
         showToast('Commande synchronisée avec Google Sheets');
-        void syncFromSheets(targetUrl, true);
+        window.setTimeout(() => {
+          if (openModalsRef.current.size === 0) void syncFromSheets(targetUrl, true);
+        }, SAVE_LOCKOUT_MS + 250);
       } else {
         showToast(res.error || 'Échec de synchronisation de la commande');
       }
@@ -756,6 +982,10 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         completedBy: worker,
       };
 
+      const nowDoneMs = Date.now();
+      mutationEpochRef.current += 1;
+      lastMutationMsRef.current = nowDoneMs;
+      pendingOrderEditsRef.current.set(orderId, { order: updatedOrder, savedAt: nowDoneMs });
       setOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
       pushLog({
         action: 'COMMANDE',
@@ -780,8 +1010,11 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       });
 
       if (res.ok) {
+        lastMutationMsRef.current = Date.now();
         showToast('Commande marquée Terminé · Google Sheets mis à jour');
-        void syncFromSheets(targetUrl, true);
+        window.setTimeout(() => {
+          if (openModalsRef.current.size === 0) void syncFromSheets(targetUrl, true);
+        }, SAVE_LOCKOUT_MS + 250);
       } else {
         showToast(res.error || 'Échec de mise à jour de la commande');
       }
@@ -895,6 +1128,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       createUserAccount,
       deleteUserAccount,
       recordExportHistory,
+      setModalOpen,
     }),
     [
       ready,
@@ -927,6 +1161,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       createUserAccount,
       deleteUserAccount,
       recordExportHistory,
+      setModalOpen,
     ]
   );
 
