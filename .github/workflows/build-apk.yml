@@ -69,8 +69,35 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Enable True Android Fullscreen (Fill Camera Cutout & Hide Bars)
+      - name: Enable True Android Fullscreen (Theme Cutout + Immersive Bars)
         run: |
+          STYLES_XML="android/app/src/main/res/values/styles.xml"
+          cat << 'EOF' > "$STYLES_XML"
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
+                  <item name="colorPrimary">#040B16</item>
+                  <item name="colorPrimaryDark">#040B16</item>
+                  <item name="colorAccent">#38BDF8</item>
+                  <item name="android:windowBackground">#040B16</item>
+                  <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+                  <item name="android:windowFullscreen">true</item>
+              </style>
+              <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+                  <item name="windowActionBar">false</item>
+                  <item name="windowNoTitle">true</item>
+                  <item name="android:background">#040B16</item>
+                  <item name="android:windowBackground">#040B16</item>
+                  <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+                  <item name="android:windowFullscreen">true</item>
+              </style>
+              <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+                  <item name="android:background">#040B16</item>
+                  <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+              </style>
+          </resources>
+          EOF
+
           MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java")
           cat << 'EOF' > "$MAIN_ACT"
           package com.fabcom.warehouse;
@@ -90,10 +117,6 @@ jobs:
                       lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
                       getWindow().setAttributes(lp);
                   }
-                  getWindow().setFlags(
-                      WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                      WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-                  );
                   getWindow().getDecorView().setSystemUiVisibility(
                       View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                       | View.SYSTEM_UI_FLAG_FULLSCREEN
