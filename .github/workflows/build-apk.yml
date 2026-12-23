@@ -69,12 +69,13 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Enable True Android Fullscreen (Hide Status & Nav Bars)
+      - name: Enable True Android Fullscreen (Fill Camera Cutout & Hide Bars)
         run: |
           MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java")
           cat << 'EOF' > "$MAIN_ACT"
           package com.fabcom.warehouse;
 
+          import android.os.Build;
           import android.os.Bundle;
           import android.view.View;
           import android.view.WindowManager;
@@ -84,9 +85,14 @@ jobs:
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                      WindowManager.LayoutParams lp = getWindow().getAttributes();
+                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      getWindow().setAttributes(lp);
+                  }
                   getWindow().setFlags(
-                      WindowManager.LayoutParams.FLAG_FULLSCREEN,
-                      WindowManager.LayoutParams.FLAG_FULLSCREEN
+                      WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                      WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                   );
                   getWindow().getDecorView().setSystemUiVisibility(
                       View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
