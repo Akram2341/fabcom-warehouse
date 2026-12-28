@@ -21,6 +21,7 @@ import {
   DEFAULT_SHEETS_WEB_APP_URL,
   fetchGoogleSheetsData,
   postGoogleSheetsCommande,
+  postGoogleSheetsDeleteCommande,
   postGoogleSheetsStockUpdate,
   SheetsApiError,
 } from '../utils/sheetsApi';
@@ -139,6 +140,7 @@ interface WarehouseContextValue {
     warehouse?: string
   ) => Promise<void>;
   markOrderDone: (orderId: string) => Promise<void>;
+  deleteOrder: (orderId: string) => Promise<void>;
   createUserAccount: (username: string, password: string, role: UserRole) => Promise<{ ok: boolean; error?: string }>;
   deleteUserAccount: (userId: string) => void;
   recordExportHistory: (rowCount: number) => void;
@@ -181,6 +183,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   const pendingOrderEditsRef = useRef<Map<string, { order: ProductionRequest; savedAt: number }>>(
     new Map()
   );
+  const pendingOrderDeletesRef = useRef<Map<string, number>>(new Map());
   const postSaveTimerRef = useRef<number | null>(null);
   const SAVE_LOCKOUT_MS = 5000;
 
@@ -424,19 +427,38 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        // Protect any recently created/completed orders against stale GET reads
+        // Protect any recently created/completed/deleted orders against stale GET reads
         let mergedCommandes = result.commandes;
+        if (pendingOrderDeletesRef.current.size > 0) {
+          for (const [delId, deletedAt] of Array.from(pendingOrderDeletesRef.current.entries())) {
+            if (nowMs - deletedAt > PENDING_TTL_MS) {
+              pendingOrderDeletesRef.current.delete(delId);
+              continue;
+            }
+            const stillOnServer = result.commandes.some((o) => o.id === delId);
+            if (!stillOnServer) {
+              pendingOrderDeletesRef.current.delete(delId);
+            }
+          }
+          if (pendingOrderDeletesRef.current.size > 0) {
+            mergedCommandes = mergedCommandes.filter((o) => !pendingOrderDeletesRef.current.has(o.id));
+          }
+        }
         if (pendingOrderEditsRef.current.size > 0) {
           const orderEntries = Array.from(pendingOrderEditsRef.current.entries());
           const extraOrders: ProductionRequest[] = [];
           const overrides = new Map<string, ProductionRequest>();
 
           for (const [orderId, entry] of orderEntries) {
+            if (pendingOrderDeletesRef.current.has(orderId)) {
+              pendingOrderEditsRef.current.delete(orderId);
+              continue;
+            }
             if (nowMs - entry.savedAt > PENDING_TTL_MS) {
               pendingOrderEditsRef.current.delete(orderId);
               continue;
             }
-            const serverOrder = result.commandes.find((o) => o.id === orderId);
+            const serverOrder = mergedCommandes.find((o) => o.id === orderId);
             if (serverOrder && serverOrder.status === entry.order.status) {
               pendingOrderEditsRef.current.delete(orderId);
             } else if (serverOrder) {
@@ -449,7 +471,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           if (overrides.size > 0 || extraOrders.length > 0) {
             mergedCommandes = [
               ...extraOrders,
-              ...result.commandes.map((o) => overrides.get(o.id) || o),
+              ...mergedCommandes.map((o) => overrides.get(o.id) || o),
             ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
           }
         }
@@ -1025,6 +1047,51 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     [orders, pushLog, session, showToast, sheetsUrl, warehouses, syncFromSheets]
   );
 
+  const deleteOrder = useCallback(
+    async (orderId: string) => {
+      if (session?.role !== 'admin') return;
+      const target = orders.find((o) => o.id === orderId);
+      if (!target) return;
+
+      const worker = session?.username || 'ADMIN';
+      const warehouseName = target.warehouse || warehouses[0]?.name || '';
+      const nowDelMs = Date.now();
+
+      mutationEpochRef.current += 1;
+      lastMutationMsRef.current = nowDelMs;
+      pendingOrderEditsRef.current.delete(orderId);
+      pendingOrderDeletesRef.current.set(orderId, nowDelMs);
+      setOrders((prev) => prev.filter((o) => o.id !== orderId));
+
+      pushLog({
+        action: 'COMMANDE',
+        nom_produit: target.items[0]?.nom_produit || 'COMMANDE',
+        entrepot: warehouseName || undefined,
+        details: `Commande "${target.destination}" supprimée`,
+      });
+      setLastSyncAt(new Date(nowDelMs).toISOString());
+
+      const targetUrl = (sheetsUrl || DEFAULT_SHEETS_WEB_APP_URL).trim();
+      const res = await postGoogleSheetsDeleteCommande(targetUrl, {
+        type: 'delete_commande',
+        id: target.id,
+        worker,
+        warehouse: warehouseName,
+      });
+
+      if (res.ok) {
+        lastMutationMsRef.current = Date.now();
+        showToast('Commande supprimée');
+        window.setTimeout(() => {
+          if (openModalsRef.current.size === 0) void syncFromSheets(targetUrl, true);
+        }, SAVE_LOCKOUT_MS + 250);
+      } else {
+        showToast(res.error || 'Supprimée localement · erreur Sheets');
+      }
+    },
+    [orders, pushLog, session, showToast, sheetsUrl, warehouses, syncFromSheets]
+  );
+
   const createUserAccount = useCallback(
     async (
       username: string,
@@ -1128,6 +1195,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       addFloorToWarehouse,
       createProductionOrder,
       markOrderDone,
+      deleteOrder,
       createUserAccount,
       deleteUserAccount,
       recordExportHistory,
@@ -1161,6 +1229,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       addFloorToWarehouse,
       createProductionOrder,
       markOrderDone,
+      deleteOrder,
       createUserAccount,
       deleteUserAccount,
       recordExportHistory,

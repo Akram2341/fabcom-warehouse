@@ -1,5 +1,6 @@
 import type {
   AuditAction,
+  DeleteCommandePayload,
   HistoryLogEntry,
   InventoryRow,
   ProductionLineItem,
@@ -501,7 +502,11 @@ export async function fetchGoogleSheetsData(url: string): Promise<SheetsFetchRes
 
 async function postGoogleSheetsPayload(
   url: string,
-  payload: Record<string, unknown> | UpdateStockPayload | SaveCommandePayload,
+  payload:
+    | Record<string, unknown>
+    | UpdateStockPayload
+    | SaveCommandePayload
+    | DeleteCommandePayload,
   label: string
 ): Promise<{ ok: boolean; error?: string }> {
   try {
@@ -582,4 +587,11 @@ export function postGoogleSheetsCommande(
   payload: SaveCommandePayload
 ): Promise<{ ok: boolean; error?: string }> {
   return postGoogleSheetsPayload(url, payload, 'save_commande');
+}
+
+export function postGoogleSheetsDeleteCommande(
+  url: string,
+  payload: DeleteCommandePayload
+): Promise<{ ok: boolean; error?: string }> {
+  return postGoogleSheetsPayload(url, payload, 'delete_commande');
 }

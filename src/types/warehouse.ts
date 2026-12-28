@@ -102,6 +102,13 @@ export interface SaveCommandePayload {
   status: 'en_cours' | 'termine';
 }
 
+export interface DeleteCommandePayload {
+  type: 'delete_commande';
+  id: string;
+  worker: string;
+  warehouse: string;
+}
+
 export interface ProductionLineItem {
   id: string;
   nom_produit: string;

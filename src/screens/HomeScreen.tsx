@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   PackageOpen,
   Plus,
   Trash2,
@@ -31,6 +32,7 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
     session,
     createProductionOrder,
     markOrderDone,
+    deleteOrder,
     setModalOpen,
   } = useWarehouse();
   const isAdmin = session?.role === 'admin';
@@ -45,6 +47,8 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
   const [orderWarehouse, setOrderWarehouse] = useState('');
   const [savingOrder, setSavingOrder] = useState(false);
   const [markingOrderId, setMarkingOrderId] = useState<string | null>(null);
+  const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
+  const [openProductDropdownIdx, setOpenProductDropdownIdx] = useState<number | null>(null);
   const [draftItems, setDraftItems] = useState<Array<{ nom_produit: string; quantite_demandee: string }>>([
     { nom_produit: '', quantite_demandee: '' },
   ]);
@@ -153,6 +157,7 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
       await createProductionOrder(destination, valid, orderWarehouse || warehouses[0]?.name || '');
       setDestination('');
       setDraftItems([{ nom_produit: '', quantite_demandee: '' }]);
+      setOpenProductDropdownIdx(null);
       setShowOrderModal(false);
     } finally {
       setSavingOrder(false);
@@ -276,31 +281,70 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
                       </div>
                     </div>
 
-                    {isAdmin && !isDone && (
-                      <button
-                        type="button"
-                        disabled={markingOrderId === order.id}
-                        onClick={async () => {
-                          setMarkingOrderId(order.id);
-                          try {
-                            await markOrderDone(order.id);
-                          } finally {
-                            setMarkingOrderId(null);
-                          }
-                        }}
-                        className="h-9 px-3.5 rounded-xl bg-emerald-500/15 border border-emerald-400/45 hover:bg-emerald-500/25 text-emerald-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60"
-                      >
-                        <CheckCircle2 size={15} />
-                        <span>{markingOrderId === order.id ? 'Envoi…' : 'Terminé'}</span>
-                      </button>
-                    )}
-                    {isDone && (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
-                        <CheckCircle2 size={15} />
-                        Terminé
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!isDone ? (
+                        <button
+                          type="button"
+                          disabled={markingOrderId === order.id}
+                          onClick={async () => {
+                            setMarkingOrderId(order.id);
+                            try {
+                              await markOrderDone(order.id);
+                            } finally {
+                              setMarkingOrderId(null);
+                            }
+                          }}
+                          className="h-9 px-3.5 rounded-xl bg-emerald-500/15 border border-emerald-400/45 hover:bg-emerald-500/25 text-emerald-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60"
+                        >
+                          <CheckCircle2 size={15} />
+                          <span>{markingOrderId === order.id ? 'Envoi…' : 'Terminé'}</span>
+                        </button>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300 px-1">
+                          <CheckCircle2 size={15} />
+                          Terminé
+                        </span>
+                      )}
+
+                      {isAdmin && confirmDeleteOrderId !== order.id && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteOrderId(order.id)}
+                          className="h-9 px-3 rounded-xl bg-red-500/15 border border-red-400/50 hover:bg-red-500/25 text-red-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <Trash2 size={14} />
+                          <span>Supprimer</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {isAdmin && confirmDeleteOrderId === order.id && (
+                    <div className="mt-2.5 px-3 py-2.5 rounded-xl bg-red-500/10 border border-red-400/45 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-red-200">
+                        Supprimer définitivement la commande « {order.destination} » ?
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteOrderId(null)}
+                          className="h-8 px-3 rounded-lg border border-slate-600 bg-[#0A1324] text-slate-300 hover:text-white text-xs font-medium cursor-pointer"
+                        >
+                          Annuler
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteOrderId(null);
+                            void deleteOrder(order.id);
+                          }}
+                          className="h-8 px-3 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Confirmer
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="divide-y divide-sky-400/10 mt-1">
                     {order.items.map((item) => (
@@ -397,7 +441,10 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
         >
           <div
             className="absolute inset-0 bg-[#02060E]/75 backdrop-blur-xs"
-            onClick={() => setShowOrderModal(false)}
+            onClick={() => {
+              setOpenProductDropdownIdx(null);
+              setShowOrderModal(false);
+            }}
           />
           <form
             onSubmit={handleCreateOrder}
@@ -409,7 +456,10 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
               </h3>
               <button
                 type="button"
-                onClick={() => setShowOrderModal(false)}
+                onClick={() => {
+                  setOpenProductDropdownIdx(null);
+                  setShowOrderModal(false);
+                }}
                 className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
                 aria-label="Fermer"
               >
@@ -417,7 +467,11 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-4">
+            <div
+              className={`p-5 overflow-y-auto space-y-4 ${
+                openProductDropdownIdx !== null ? 'pb-44' : ''
+              }`}
+            >
               {warehouses.length > 0 && (
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1.5">
@@ -467,51 +521,111 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
                   </button>
                 </div>
 
-                {draftItems.map((line, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      required
-                      list="order-products-list"
-                      value={line.nom_produit}
-                      onChange={(e) =>
-                        setDraftItems((prev) =>
-                          prev.map((it, i) =>
-                            i === idx ? { ...it, nom_produit: e.target.value } : it
+                {draftItems.map((line, idx) => {
+                  const queryNorm = normalizeText(line.nom_produit);
+                  const filteredOptions = queryNorm
+                    ? existingProductNames.filter((n) => normalizeText(n).includes(queryNorm))
+                    : existingProductNames;
+                  const isOpen = openProductDropdownIdx === idx;
+                  return (
+                    <div key={idx} className="flex items-center gap-2">
+                      <div className="relative flex-1 min-w-0">
+                        <input
+                          type="text"
+                          required
+                          autoComplete="off"
+                          list="order-products-list"
+                          value={line.nom_produit}
+                          onFocus={() => setOpenProductDropdownIdx(idx)}
+                          onBlur={() => {
+                            window.setTimeout(() => {
+                              setOpenProductDropdownIdx((cur) => (cur === idx ? null : cur));
+                            }, 160);
+                          }}
+                          onChange={(e) => {
+                            setOpenProductDropdownIdx(idx);
+                            setDraftItems((prev) =>
+                              prev.map((it, i) =>
+                                i === idx ? { ...it, nom_produit: e.target.value } : it
+                              )
+                            );
+                          }}
+                          placeholder="Choisir ou saisir un produit…"
+                          className="w-full h-10 pl-3 pr-9 rounded-xl bg-[#040B16] border border-sky-400/35 text-white text-sm focus:outline-none focus:border-sky-400"
+                        />
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          aria-label="Afficher la liste des produits"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => setOpenProductDropdownIdx(isOpen ? null : idx)}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-sky-300/80 hover:text-sky-200 hover:bg-sky-400/10 cursor-pointer"
+                        >
+                          <ChevronDown
+                            size={15}
+                            className={`transition-transform ${isOpen ? 'rotate-180' : ''}`}
+                          />
+                        </button>
+
+                        {isOpen && filteredOptions.length > 0 && (
+                          <div
+                            role="listbox"
+                            className="absolute left-0 right-0 top-11 z-30 max-h-48 overflow-y-auto rounded-xl bg-[#060E1E] border border-sky-400/45 shadow-2xl divide-y divide-sky-400/10"
+                          >
+                            {filteredOptions.map((opt) => (
+                              <button
+                                key={opt}
+                                type="button"
+                                role="option"
+                                aria-selected={normalizeText(line.nom_produit) === normalizeText(opt)}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => {
+                                  setDraftItems((prev) =>
+                                    prev.map((it, i) =>
+                                      i === idx ? { ...it, nom_produit: opt } : it
+                                    )
+                                  );
+                                  setOpenProductDropdownIdx(null);
+                                }}
+                                className="w-full px-3 py-2 text-left text-xs text-slate-100 hover:bg-sky-400/15 hover:text-white flex items-center gap-2 cursor-pointer"
+                              >
+                                <ProductIcon name={opt} size={20} />
+                                <span className="truncate">{opt}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <input
+                        type="number"
+                        min={1}
+                        value={line.quantite_demandee}
+                        onChange={(e) =>
+                          setDraftItems((prev) =>
+                            prev.map((it, i) =>
+                              i === idx ? { ...it, quantite_demandee: e.target.value } : it
+                            )
                           )
-                        )
-                      }
-                      placeholder="Nom du produit"
-                      className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#040B16] border border-sky-400/35 text-white text-sm focus:outline-none focus:border-sky-400"
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      value={line.quantite_demandee}
-                      onChange={(e) =>
-                        setDraftItems((prev) =>
-                          prev.map((it, i) =>
-                            i === idx ? { ...it, quantite_demandee: e.target.value } : it
-                          )
-                        )
-                      }
-                      placeholder="Qté"
-                      className="w-24 h-10 px-3 rounded-xl bg-[#040B16] border border-sky-400/35 text-white font-mono tabular-nums text-sm focus:outline-none focus:border-sky-400"
-                    />
-                    {draftItems.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDraftItems((prev) => prev.filter((_, i) => i !== idx))
                         }
-                        aria-label="Supprimer cette ligne"
-                        className="w-9 h-10 rounded-xl flex items-center justify-center text-red-300 hover:bg-red-500/15 cursor-pointer"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    )}
-                  </div>
-                ))}
+                        placeholder="Qté"
+                        className="w-24 h-10 px-3 rounded-xl bg-[#040B16] border border-sky-400/35 text-white font-mono tabular-nums text-sm focus:outline-none focus:border-sky-400"
+                      />
+                      {draftItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenProductDropdownIdx(null);
+                            setDraftItems((prev) => prev.filter((_, i) => i !== idx));
+                          }}
+                          aria-label="Supprimer cette ligne"
+                          className="w-9 h-10 rounded-xl flex items-center justify-center text-red-300 hover:bg-red-500/15 cursor-pointer"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
                 <datalist id="order-products-list">
                   {existingProductNames.map((n) => (
                     <option key={n} value={n} />
@@ -524,7 +638,10 @@ export function HomeScreen({ onJumpToSearch, onNavigate }: HomeScreenProps) {
               <button
                 type="button"
                 disabled={savingOrder}
-                onClick={() => setShowOrderModal(false)}
+                onClick={() => {
+                  setOpenProductDropdownIdx(null);
+                  setShowOrderModal(false);
+                }}
                 className="h-10 px-4 rounded-xl border border-slate-600 text-slate-300 text-sm cursor-pointer disabled:opacity-50"
               >
                 Annuler
