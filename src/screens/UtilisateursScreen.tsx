@@ -52,9 +52,8 @@ export function UtilisateursScreen() {
           <p className="text-xs text-slate-400 mt-0.5">
             Les opérateurs se connectent avec leur nom et mot de passe.
           </p>
-          <p className="text-[11px] text-amber-200/90 mt-2 rounded-lg bg-amber-400/10 border border-amber-400/30 px-2.5 py-1.5 leading-relaxed">
-            Remarque : les nouveaux comptes créés ici restent enregistrés sur cet appareil tant que
-            l&apos;onglet <span className="font-mono">users</span> n&apos;est pas activé dans Google Apps Script.
+          <p className="text-[11px] text-emerald-200/95 mt-2 rounded-lg bg-emerald-500/12 border border-emerald-400/35 px-2.5 py-1.5 leading-relaxed">
+            Synchronisation cloud active : chaque compte créé ici fonctionne immédiatement sur tous les téléphones.
           </p>
         </div>
 

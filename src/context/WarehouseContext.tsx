@@ -17,13 +17,20 @@ import type {
   UserRole,
   Warehouse,
 } from '../types/warehouse';
+import { testFirestoreConnection } from '../firebase';
+import {
+  deleteCloudUser,
+  fetchCloudUserByUsername,
+  saveCloudUser,
+  subscribeCloudUsers,
+  subscribeOwnCloudUser,
+  userDocIdFromUsername,
+} from '../utils/userDirectory';
 import {
   DEFAULT_SHEETS_WEB_APP_URL,
   fetchGoogleSheetsData,
   postGoogleSheetsCommande,
   postGoogleSheetsDeleteCommande,
-  postGoogleSheetsDeleteUser,
-  postGoogleSheetsSaveUser,
   postGoogleSheetsStockUpdate,
   SheetsApiError,
 } from '../utils/sheetsApi';
@@ -39,6 +46,7 @@ import {
 const STORAGE_KEYS = {
   users: 'fabcom_cad_users_v1',
   usersSeedV2: 'fabcom_cad_users_seed_hamza_v1',
+  usersCloudSeeded: 'fabcom_cad_users_cloud_seeded_v1',
   session: 'fabcom_cad_session_v1',
   warehouses: 'fabcom_cad_warehouses_v3',
   inventory: 'fabcom_cad_inventory_v3',
@@ -306,6 +314,126 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       active = false;
     };
   }, []);
+
+  // Validate Firestore connection once on boot & run one-time cloud user seed
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+
+    async function bootstrapCloudUsers() {
+      const ok = await testFirestoreConnection();
+      if (!ok || cancelled) return;
+
+      const alreadySeeded = readStorage<boolean>(STORAGE_KEYS.usersCloudSeeded, false);
+      if (alreadySeeded) return;
+
+      try {
+        const localUsers = readStorage<AppUser[]>(STORAGE_KEYS.users, []);
+        const adminHash = await hashPassword('amin.amin');
+
+        const toEnsure: Array<{
+          username: string;
+          role: UserRole;
+          passwordHash: string;
+          isPrimary: boolean;
+        }> = [
+          // Only ensure the primary admin doc exists; regular users (like HAMZA) are already in Firestore
+          // and must NOT be re-created on new devices after an admin deletes them.
+          { username: 'AKRAM MAZZAL', role: 'admin', passwordHash: adminHash, isPrimary: true },
+        ];
+
+        // Also upload any custom accounts previously created on an admin device
+        if (localUsers.some((u) => u.isPrimary)) {
+          for (const u of localUsers) {
+            const norm = normalizeText(u.username);
+            if (norm === 'AKRAM MAZZAL' || norm === 'HAMZA' || norm === 'SAMIR K.' || norm === 'AMINE T.') {
+              continue;
+            }
+            if (!toEnsure.some((item) => normalizeText(item.username) === norm)) {
+              toEnsure.push({
+                username: u.username,
+                role: u.role,
+                passwordHash: u.passwordHash,
+                isPrimary: false,
+              });
+            }
+          }
+        }
+
+        for (const entry of toEnsure) {
+          if (cancelled) return;
+          const existingDoc = await fetchCloudUserByUsername(entry.username);
+          if (!existingDoc) {
+            await saveCloudUser({
+              username: entry.username,
+              role: entry.role,
+              passwordHash: entry.passwordHash,
+              createdBy: 'SYSTEME',
+              isPrimary: entry.isPrimary,
+            });
+          }
+        }
+
+        writeStorage(STORAGE_KEYS.usersCloudSeeded, true);
+      } catch (err) {
+        console.warn('[Firestore] Initial user cloud seed deferred:', err);
+      }
+    }
+
+    void bootstrapCloudUsers();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready]);
+
+  // Real-time Firestore listener for admin user management screen
+  useEffect(() => {
+    if (!ready || session?.role !== 'admin') return;
+    const unsubscribe = subscribeCloudUsers(
+      (cloudUsers) => {
+        if (cloudUsers.length === 0) return;
+        setUsers((prev) => {
+          const byId = new Map<string, AppUser>();
+          for (const u of prev) {
+            if (u.isPrimary) byId.set(userDocIdFromUsername(u.username), u);
+          }
+          for (const cu of cloudUsers) {
+            const key = userDocIdFromUsername(cu.username);
+            if (pendingUserDeletesRef.current.has(normalizeText(cu.username))) continue;
+            byId.set(key, cu);
+          }
+          return Array.from(byId.values());
+        });
+      },
+      (err) => {
+        console.warn('[Firestore] Cloud users listener warning:', err);
+      }
+    );
+    return unsubscribe;
+  }, [ready, session?.role]);
+
+  // Live session revocation: immediately sign out a non-primary user if an admin deletes their account
+  useEffect(() => {
+    if (!ready || !session) return;
+    if (userDocIdFromUsername(session.username) === 'akram_mazzal') return;
+    const unsubscribe = subscribeOwnCloudUser(
+      session.username,
+      (cloudUser) => {
+        if (!cloudUser) {
+          setSession(null);
+          showToast('Votre compte a été supprimé');
+          return;
+        }
+        if (cloudUser.role !== session.role) {
+          setSession((prev) => (prev ? { ...prev, role: cloudUser.role } : prev));
+        }
+      },
+      (err) => {
+        console.warn('[Firestore] Session watch warning:', err);
+      }
+    );
+    return unsubscribe;
+  }, [ready, session?.username, session?.role, showToast]);
 
   // Persist changes to localStorage
   useEffect(() => {
@@ -655,26 +783,33 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
             normalizeText(u.username) === normalizeText(username)
         );
 
-      let matched = findMatch(users);
+      let matched: AppUser | null = null;
+      let cloudChecked = false;
 
-      // If not found locally (e.g. brand-new phone opened before first poll finished), check Google Sheets live
-      if ((!matched || matched.passwordHash !== pwHash) && typeof navigator !== 'undefined' && navigator.onLine) {
+      // 1) Check Cloud Firestore first (single-document read by username slug)
+      if (typeof navigator === 'undefined' || navigator.onLine) {
         try {
-          const targetUrl = (sheetsUrl || DEFAULT_SHEETS_WEB_APP_URL).trim();
-          const fresh = await fetchGoogleSheetsData(targetUrl);
-          if (fresh.users && fresh.users.length > 0) {
-            const freshMatch = findMatch(fresh.users);
-            setUsers((prev) => {
-              const byName = new Map<string, AppUser>();
-              for (const u of prev) if (u.isPrimary) byName.set(normalizeText(u.username), u);
-              for (const su of fresh.users!) byName.set(normalizeText(su.username), su);
-              return Array.from(byName.values());
-            });
-            if (freshMatch) matched = freshMatch;
+          const cloudUser = await fetchCloudUserByUsername(username);
+          cloudChecked = true;
+          if (cloudUser) {
+            matched = cloudUser;
           }
-        } catch {
-          // Ignore network failure during login fallback and proceed with local check
+        } catch (err) {
+          console.warn('[Firestore] Login lookup fell back to local cache:', err);
         }
+      }
+
+      // 2) If Firestore was unreachable (offline), check local cache
+      if (!matched && !cloudChecked) {
+        matched = findMatch(users) || null;
+      }
+
+      // 3) Safety fallback: never lock out primary admin if cloud doc hasn't seeded yet
+      if (!matched && cloudChecked) {
+        const localPrimary = users.find(
+          (u) => u.isPrimary && normalizeText(u.username) === normalizeText(username)
+        );
+        if (localPrimary) matched = localPrimary;
       }
 
       if (!matched || matched.passwordHash !== pwHash) {
@@ -690,7 +825,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       setLastSyncAt(new Date().toISOString());
       return { ok: true };
     },
-    [users, sheetsUrl]
+    [users]
   );
 
   const logout = useCallback(() => {
@@ -1203,51 +1338,66 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       if (password.length < 6) {
         return { ok: false, error: 'Le mot de passe doit contenir au moins 6 caractères.' };
       }
+      const docId = userDocIdFromUsername(cleanName);
       const email = resolveEmailFromUsername(cleanName);
+
       if (
         users.some(
           (u) =>
             u.email.toLowerCase() === email.toLowerCase() ||
-            normalizeText(u.username) === normalizeText(cleanName)
+            normalizeText(u.username) === normalizeText(cleanName) ||
+            userDocIdFromUsername(u.username) === docId
         )
       ) {
         return { ok: false, error: 'Un compte avec ce nom existe déjà.' };
       }
+
+      try {
+        const existingCloud = await fetchCloudUserByUsername(cleanName);
+        if (existingCloud) {
+          return { ok: false, error: 'Un compte avec ce nom existe déjà dans le cloud.' };
+        }
+      } catch (err) {
+        console.warn('[Firestore] Duplicate check warning:', err);
+      }
+
       const passwordHash = await hashPassword(password);
-      const newUser: AppUser = {
-        id: makeId('usr'),
-        username: cleanName,
-        email,
-        role,
-        passwordHash,
-        createdAt: new Date().toISOString(),
-      };
+      let createdUser: AppUser;
+      try {
+        createdUser = await saveCloudUser({
+          username: cleanName,
+          role,
+          passwordHash,
+          createdBy: session?.username || 'ADMIN',
+          isPrimary: false,
+        });
+      } catch (err) {
+        console.error('[Firestore] Failed to create cloud user:', err);
+        return {
+          ok: false,
+          error: "Impossible d'enregistrer le compte dans le cloud. Vérifiez la connexion internet.",
+        };
+      }
+
       const nowUserMs = Date.now();
-      const userKey = normalizeText(newUser.username);
+      const userKey = normalizeText(createdUser.username);
       mutationEpochRef.current += 1;
       lastMutationMsRef.current = nowUserMs;
       pendingUserDeletesRef.current.delete(userKey);
-      pendingUserEditsRef.current.set(userKey, { user: newUser, savedAt: nowUserMs });
-      setUsers((prev) => [...prev, newUser]);
+      pendingUserEditsRef.current.set(userKey, { user: createdUser, savedAt: nowUserMs });
+      setUsers((prev) => {
+        const next = prev.filter((u) => userDocIdFromUsername(u.username) !== docId);
+        return [...next, createdUser];
+      });
       pushLog({
         action: 'UTILISATEUR',
         nom_produit: cleanName,
-        details: `Compte créé (${role === 'admin' ? 'Admin' : 'User'})`,
+        details: `Compte créé dans le cloud (${role === 'admin' ? 'Admin' : 'User'})`,
       });
-      const targetUrl = (sheetsUrl || DEFAULT_SHEETS_WEB_APP_URL).trim();
-      void postGoogleSheetsSaveUser(targetUrl, {
-        type: 'save_user',
-        id: newUser.id,
-        username: newUser.username,
-        email: newUser.email,
-        role: newUser.role,
-        passwordHash: newUser.passwordHash,
-        worker: session?.username || 'ADMIN',
-      });
-      showToast(`Compte ${cleanName} créé`);
+      showToast(`Compte ${cleanName} créé · actif sur tous les téléphones`);
       return { ok: true };
     },
-    [users, pushLog, showToast, sheetsUrl, session]
+    [users, pushLog, showToast, session]
   );
 
   const deleteUserAccount = useCallback(
@@ -1256,6 +1406,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       if (!target || target.isPrimary) return;
       const nowDelUserMs = Date.now();
       const userKey = normalizeText(target.username);
+      const docId = userDocIdFromUsername(target.username);
       mutationEpochRef.current += 1;
       lastMutationMsRef.current = nowDelUserMs;
       pendingUserEditsRef.current.delete(userKey);
@@ -1269,16 +1420,13 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         nom_produit: target.username,
         details: 'Compte supprimé',
       });
-      const targetUrl = (sheetsUrl || DEFAULT_SHEETS_WEB_APP_URL).trim();
-      void postGoogleSheetsDeleteUser(targetUrl, {
-        type: 'delete_user',
-        id: target.id,
-        username: target.username,
-        worker: session?.username || 'ADMIN',
+      void deleteCloudUser(docId).catch((err) => {
+        console.warn('[Firestore] Failed to delete cloud user:', err);
+        showToast('Supprimé localement · erreur cloud');
       });
       showToast(`Compte ${target.username} supprimé`);
     },
-    [users, session, pushLog, showToast, sheetsUrl]
+    [users, session, pushLog, showToast]
   );
 
   const recordExportHistory = useCallback(

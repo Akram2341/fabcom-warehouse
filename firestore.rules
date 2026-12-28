@@ -1,0 +1,45 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidAppUser(data, docId) {
+      return data.keys().hasAll(['id', 'username', 'role', 'passwordHash', 'isPrimary', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'username', 'role', 'passwordHash', 'isPrimary', 'createdBy', 'createdAt'])
+        && data.id is string && data.id == docId && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-z0-9_\\-]+$')
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 80
+        && data.role is string && (data.role == 'admin' || data.role == 'user')
+        && data.passwordHash is string && data.passwordHash.size() >= 8 && data.passwordHash.size() <= 128 && data.passwordHash.matches('^[a-z0-9_]+$')
+        && data.isPrimary is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 80
+        && data.createdAt == request.time;
+    }
+
+    // Cloud-synced operator accounts (no email PII stored in Firestore).
+    // Supports custom username/password sign-in inside the mobile APK where no Google Auth token exists.
+    match /app_users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if request.query.limit != null && request.query.limit <= 100 && existing().id is string;
+      allow create: if isValidId(userId)
+        && isValidAppUser(incoming(), userId)
+        && (incoming().isPrimary == false || userId == 'akram_mazzal');
+      allow update: if false;
+      allow delete: if isValidId(userId) && existing().isPrimary == false;
+    }
+  }
+}

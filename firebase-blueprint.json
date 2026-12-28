@@ -1,0 +1,58 @@
+{
+  "entities": {
+    "AppUserAccount": {
+      "title": "AppUserAccount",
+      "description": "Cloud-synced warehouse operator account keyed by normalized username slug. Email addresses are computed locally on the client and never stored as PII in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Normalized unique username slug matching the Firestore document ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Uppercase operator display name used for sign-in.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "description": "Access role assigned by an administrator.",
+          "enum": ["admin", "user"]
+        },
+        "passwordHash": {
+          "type": "string",
+          "description": "Client-side SHA-256 hex digest of the salted operator password.",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "isPrimary": {
+          "type": "boolean",
+          "description": "Marks the primary administrator account that cannot be deleted."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Display name of the administrator who created the account.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account was created."
+        }
+      },
+      "required": ["id", "username", "role", "passwordHash", "isPrimary", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/app_users/{userId}": {
+      "schema": { "$ref": "#/entities/AppUserAccount" },
+      "description": "Cloud-synced operator accounts for cross-device login and admin management."
+    }
+  }
+}
