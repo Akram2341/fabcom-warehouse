@@ -1,16 +1,27 @@
 import type {
+  AppUser,
   AuditAction,
   DeleteCommandePayload,
+  DeleteUserPayload,
   HistoryLogEntry,
   InventoryRow,
   ProductionLineItem,
   ProductionRequest,
   SaveCommandePayload,
+  SaveUserPayload,
   UpdateStockPayload,
+  UserRole,
   Warehouse,
   WarehouseFloor,
 } from '../types/warehouse';
-import { computeTotal, makeId, normalizeText, padCodeLot, parseEmplacement } from './warehouseLogic';
+import {
+  computeTotal,
+  makeId,
+  normalizeText,
+  padCodeLot,
+  parseEmplacement,
+  resolveEmailFromUsername,
+} from './warehouseLogic';
 
 export const DEFAULT_SHEETS_WEB_APP_URL =
   'https://script.google.com/macros/s/AKfycbwBfM867kG7Osn1Ihb7bivRlVhOqakjAbxEWNe4uKXcI641js6QOnQWKMC7vCIPgOjXqA/exec';
@@ -20,6 +31,7 @@ export interface SheetsFetchResult {
   inventory: InventoryRow[];
   history: HistoryLogEntry[];
   commandes: ProductionRequest[];
+  users?: AppUser[];
 }
 
 export class SheetsApiError extends Error {
@@ -483,6 +495,34 @@ export async function fetchGoogleSheetsData(url: string): Promise<SheetsFetchRes
     .filter((x): x is ProductionRequest => x !== null)
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
+  const hasUsersKey = Array.isArray(data.users);
+  const users: AppUser[] | undefined = hasUsersKey
+    ? (data.users as unknown[])
+        .map((u, idx): AppUser | null => {
+          const obj = (u || {}) as Record<string, unknown>;
+          const username = toStringVal(obj.username ?? obj.name).toUpperCase();
+          const passwordHash = toStringVal(obj.passwordHash ?? obj.password_hash);
+          if (!username || !passwordHash) return null;
+          const rawRole = normalizeText(toStringVal(obj.role, 'user'));
+          const role: UserRole = rawRole === 'ADMIN' ? 'admin' : 'user';
+          const email = toStringVal(obj.email) || resolveEmailFromUsername(username);
+          const createdRaw = toStringVal(obj.createdAt ?? obj.created_at ?? obj.timestamp);
+          const parsedDate = createdRaw ? new Date(createdRaw) : null;
+          const createdAt =
+            parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : nowIso;
+          return {
+            id: toStringVal(obj.id, `usr_gs_${idx}`),
+            username,
+            email,
+            role,
+            passwordHash,
+            isPrimary: Boolean(obj.isPrimary ?? obj.is_primary) || email.toLowerCase() === 'akramakrnu@gmail.com',
+            createdAt,
+          };
+        })
+        .filter((x): x is AppUser => x !== null)
+    : undefined;
+
   if (rawStock.length > 0) {
     const sample = (rawStock[0] || {}) as Record<string, unknown>;
     const withCap = inventory.filter((r) => r.capacite_max > 0).length;
@@ -497,7 +537,7 @@ export async function fetchGoogleSheetsData(url: string): Promise<SheetsFetchRes
     });
   }
 
-  return { warehouses, inventory, history, commandes };
+  return { warehouses, inventory, history, commandes, users };
 }
 
 async function postGoogleSheetsPayload(
@@ -506,7 +546,9 @@ async function postGoogleSheetsPayload(
     | Record<string, unknown>
     | UpdateStockPayload
     | SaveCommandePayload
-    | DeleteCommandePayload,
+    | DeleteCommandePayload
+    | SaveUserPayload
+    | DeleteUserPayload,
   label: string
 ): Promise<{ ok: boolean; error?: string }> {
   try {
@@ -594,4 +636,18 @@ export function postGoogleSheetsDeleteCommande(
   payload: DeleteCommandePayload
 ): Promise<{ ok: boolean; error?: string }> {
   return postGoogleSheetsPayload(url, payload, 'delete_commande');
+}
+
+export function postGoogleSheetsSaveUser(
+  url: string,
+  payload: SaveUserPayload
+): Promise<{ ok: boolean; error?: string }> {
+  return postGoogleSheetsPayload(url, payload, 'save_user');
+}
+
+export function postGoogleSheetsDeleteUser(
+  url: string,
+  payload: DeleteUserPayload
+): Promise<{ ok: boolean; error?: string }> {
+  return postGoogleSheetsPayload(url, payload, 'delete_user');
 }

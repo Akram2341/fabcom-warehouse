@@ -22,6 +22,8 @@ import {
   fetchGoogleSheetsData,
   postGoogleSheetsCommande,
   postGoogleSheetsDeleteCommande,
+  postGoogleSheetsDeleteUser,
+  postGoogleSheetsSaveUser,
   postGoogleSheetsStockUpdate,
   SheetsApiError,
 } from '../utils/sheetsApi';
@@ -36,6 +38,7 @@ import {
 
 const STORAGE_KEYS = {
   users: 'fabcom_cad_users_v1',
+  usersSeedV2: 'fabcom_cad_users_seed_hamza_v1',
   session: 'fabcom_cad_session_v1',
   warehouses: 'fabcom_cad_warehouses_v3',
   inventory: 'fabcom_cad_inventory_v3',
@@ -184,6 +187,8 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     new Map()
   );
   const pendingOrderDeletesRef = useRef<Map<string, number>>(new Map());
+  const pendingUserEditsRef = useRef<Map<string, { user: AppUser; savedAt: number }>>(new Map());
+  const pendingUserDeletesRef = useRef<Map<string, number>>(new Map());
   const postSaveTimerRef = useRef<number | null>(null);
   const SAVE_LOCKOUT_MS = 5000;
 
@@ -217,20 +222,43 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
 
-  // Seed default user accounts (with hashed passwords) once on first load
+  // Seed default user accounts (with hashed passwords) once on first load,
+  // and migrate newly added shared accounts (e.g. HAMZA) into existing devices once.
   useEffect(() => {
     let active = true;
     async function initUsers() {
       const existing = readStorage<AppUser[]>(STORAGE_KEYS.users, []);
       if (existing.length > 0) {
+        let nextUsers = existing;
+        const alreadyMigrated = readStorage<boolean>(STORAGE_KEYS.usersSeedV2, false);
+        if (!alreadyMigrated) {
+          const hasHamza = existing.some((u) => normalizeText(u.username) === 'HAMZA');
+          if (!hasHamza) {
+            const hamzaHash = await hashPassword('123123');
+            nextUsers = [
+              ...existing,
+              {
+                id: 'usr_hamza',
+                username: 'HAMZA',
+                email: resolveEmailFromUsername('HAMZA'),
+                role: 'user',
+                passwordHash: hamzaHash,
+                createdAt: new Date().toISOString(),
+              },
+            ];
+            writeStorage(STORAGE_KEYS.users, nextUsers);
+          }
+          writeStorage(STORAGE_KEYS.usersSeedV2, true);
+        }
         if (active) {
-          setUsers(existing);
+          setUsers(nextUsers);
           setReady(true);
         }
         return;
       }
       const adminHash = await hashPassword('amin.amin');
       const operatorHash = await hashPassword('stock123');
+      const hamzaHash = await hashPassword('123123');
       const seeded: AppUser[] = [
         {
           id: 'usr_akram',
@@ -257,8 +285,17 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
           passwordHash: operatorHash,
           createdAt: new Date(Date.now() - 86400000 * 7).toISOString(),
         },
+        {
+          id: 'usr_hamza',
+          username: 'HAMZA',
+          email: resolveEmailFromUsername('HAMZA'),
+          role: 'user',
+          passwordHash: hamzaHash,
+          createdAt: new Date().toISOString(),
+        },
       ];
       writeStorage(STORAGE_KEYS.users, seeded);
+      writeStorage(STORAGE_KEYS.usersSeedV2, true);
       if (active) {
         setUsers(seeded);
         setReady(true);
@@ -483,6 +520,44 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         }
         setHistory(result.history);
         setOrders(mergedCommandes);
+        if (result.users && result.users.length > 0) {
+          for (const [delKey, delAt] of Array.from(pendingUserDeletesRef.current.entries())) {
+            if (nowMs - delAt > PENDING_TTL_MS) {
+              pendingUserDeletesRef.current.delete(delKey);
+              continue;
+            }
+            if (!result.users.some((su) => normalizeText(su.username) === delKey)) {
+              pendingUserDeletesRef.current.delete(delKey);
+            }
+          }
+
+          setUsers((prev) => {
+            const byName = new Map<string, AppUser>();
+            // Always preserve primary admin accounts locally so lockout can never occur
+            for (const u of prev) {
+              if (u.isPrimary) byName.set(normalizeText(u.username), u);
+            }
+            // Apply authoritative synced users from Google Sheets (skipping pending deletions)
+            for (const su of result.users!) {
+              const key = normalizeText(su.username);
+              if (pendingUserDeletesRef.current.has(key)) continue;
+              byName.set(key, su);
+            }
+            // Re-apply pending newly created users not yet visible on the sheet
+            for (const [editKey, entry] of Array.from(pendingUserEditsRef.current.entries())) {
+              if (nowMs - entry.savedAt > PENDING_TTL_MS) {
+                pendingUserEditsRef.current.delete(editKey);
+                continue;
+              }
+              if (result.users!.some((su) => normalizeText(su.username) === editKey)) {
+                pendingUserEditsRef.current.delete(editKey);
+              } else {
+                byName.set(editKey, entry.user);
+              }
+            }
+            return Array.from(byName.values());
+          });
+        }
         consecutiveSyncFailuresRef.current = 0;
         setSheetsStatus('connected');
         setSheetsError(null);
@@ -573,11 +648,34 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       const mappedEmail = resolveEmailFromUsername(username);
       const pwHash = await hashPassword(password);
 
-      const matched = users.find(
-        (u) =>
-          u.email.toLowerCase() === mappedEmail.toLowerCase() ||
-          normalizeText(u.username) === normalizeText(username)
-      );
+      const findMatch = (list: AppUser[]) =>
+        list.find(
+          (u) =>
+            u.email.toLowerCase() === mappedEmail.toLowerCase() ||
+            normalizeText(u.username) === normalizeText(username)
+        );
+
+      let matched = findMatch(users);
+
+      // If not found locally (e.g. brand-new phone opened before first poll finished), check Google Sheets live
+      if ((!matched || matched.passwordHash !== pwHash) && typeof navigator !== 'undefined' && navigator.onLine) {
+        try {
+          const targetUrl = (sheetsUrl || DEFAULT_SHEETS_WEB_APP_URL).trim();
+          const fresh = await fetchGoogleSheetsData(targetUrl);
+          if (fresh.users && fresh.users.length > 0) {
+            const freshMatch = findMatch(fresh.users);
+            setUsers((prev) => {
+              const byName = new Map<string, AppUser>();
+              for (const u of prev) if (u.isPrimary) byName.set(normalizeText(u.username), u);
+              for (const su of fresh.users!) byName.set(normalizeText(su.username), su);
+              return Array.from(byName.values());
+            });
+            if (freshMatch) matched = freshMatch;
+          }
+        } catch {
+          // Ignore network failure during login fallback and proceed with local check
+        }
+      }
 
       if (!matched || matched.passwordHash !== pwHash) {
         return { ok: false, error: 'Identifiants incorrects. Vérifiez votre nom et mot de passe.' };
@@ -592,7 +690,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       setLastSyncAt(new Date().toISOString());
       return { ok: true };
     },
-    [users]
+    [users, sheetsUrl]
   );
 
   const logout = useCallback(() => {
@@ -1124,22 +1222,44 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         passwordHash,
         createdAt: new Date().toISOString(),
       };
+      const nowUserMs = Date.now();
+      const userKey = normalizeText(newUser.username);
+      mutationEpochRef.current += 1;
+      lastMutationMsRef.current = nowUserMs;
+      pendingUserDeletesRef.current.delete(userKey);
+      pendingUserEditsRef.current.set(userKey, { user: newUser, savedAt: nowUserMs });
       setUsers((prev) => [...prev, newUser]);
       pushLog({
         action: 'UTILISATEUR',
         nom_produit: cleanName,
         details: `Compte créé (${role === 'admin' ? 'Admin' : 'User'})`,
       });
+      const targetUrl = (sheetsUrl || DEFAULT_SHEETS_WEB_APP_URL).trim();
+      void postGoogleSheetsSaveUser(targetUrl, {
+        type: 'save_user',
+        id: newUser.id,
+        username: newUser.username,
+        email: newUser.email,
+        role: newUser.role,
+        passwordHash: newUser.passwordHash,
+        worker: session?.username || 'ADMIN',
+      });
       showToast(`Compte ${cleanName} créé`);
       return { ok: true };
     },
-    [users, pushLog, showToast]
+    [users, pushLog, showToast, sheetsUrl, session]
   );
 
   const deleteUserAccount = useCallback(
     (userId: string) => {
       const target = users.find((u) => u.id === userId);
       if (!target || target.isPrimary) return;
+      const nowDelUserMs = Date.now();
+      const userKey = normalizeText(target.username);
+      mutationEpochRef.current += 1;
+      lastMutationMsRef.current = nowDelUserMs;
+      pendingUserEditsRef.current.delete(userKey);
+      pendingUserDeletesRef.current.set(userKey, nowDelUserMs);
       setUsers((prev) => prev.filter((u) => u.id !== userId));
       if (session?.id === userId) {
         setSession(null);
@@ -1149,9 +1269,16 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         nom_produit: target.username,
         details: 'Compte supprimé',
       });
+      const targetUrl = (sheetsUrl || DEFAULT_SHEETS_WEB_APP_URL).trim();
+      void postGoogleSheetsDeleteUser(targetUrl, {
+        type: 'delete_user',
+        id: target.id,
+        username: target.username,
+        worker: session?.username || 'ADMIN',
+      });
       showToast(`Compte ${target.username} supprimé`);
     },
-    [users, session, pushLog, showToast]
+    [users, session, pushLog, showToast, sheetsUrl]
   );
 
   const recordExportHistory = useCallback(

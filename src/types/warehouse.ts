@@ -109,6 +109,23 @@ export interface DeleteCommandePayload {
   warehouse: string;
 }
 
+export interface SaveUserPayload {
+  type: 'save_user';
+  id: string;
+  username: string;
+  email: string;
+  role: UserRole;
+  passwordHash: string;
+  worker: string;
+}
+
+export interface DeleteUserPayload {
+  type: 'delete_user';
+  id: string;
+  username: string;
+  worker: string;
+}
+
 export interface ProductionLineItem {
   id: string;
   nom_produit: string;
