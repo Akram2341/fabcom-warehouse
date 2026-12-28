@@ -196,7 +196,12 @@ export function buildConsolidationGroups(rows: InventoryRow[]): ConsolidationGro
 
 export function resolveEmailFromUsername(name: string): string {
   const norm = normalizeText(name).replace(/\s+/g, ' ');
-  if (norm === 'AKRAM MAZZAL' || norm === 'AKRAM MZZAL') {
+  if (
+    norm === 'AKRAM' ||
+    norm === 'AKRAM MAZZAL' ||
+    norm === 'AKRAM MZZAL' ||
+    norm === 'AKRAMAKRNU@GMAIL.COM'
+  ) {
     return 'akramakrnu@gmail.com';
   }
   const slug = norm

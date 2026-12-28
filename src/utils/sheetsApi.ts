@@ -110,6 +110,7 @@ function toStringVal(val: unknown, fallback = ''): string {
 
 function normalizeAction(raw: string): AuditAction {
   const norm = normalizeText(raw);
+  if (norm.includes('SORTIE')) return 'SORTIE';
   if (norm.includes('VIDE')) return 'VIDE';
   if (norm.includes('IMPORT')) return 'IMPORT';
   if (norm.includes('EXPORT')) return 'EXPORT';

@@ -5,6 +5,7 @@ import { exportInventoryToExcel } from '../utils/excelService';
 import { formatCodeLotDate, formatNumberFR, formatRelativeTime } from '../utils/warehouseLogic';
 
 const ACTION_LABELS: Record<AuditAction, { label: string; className: string }> = {
+  SORTIE: { label: 'SORTIE', className: 'bg-orange-500/20 text-orange-300 border-orange-400/50' },
   AJOUT: { label: 'AJOUT', className: 'bg-emerald-500/18 text-emerald-300 border-emerald-400/40' },
   MODIFICATION: { label: 'MODIFIÉ', className: 'bg-sky-500/18 text-sky-300 border-sky-400/40' },
   VIDE: { label: 'VIDÉ (0)', className: 'bg-amber-500/18 text-amber-300 border-amber-400/40' },
@@ -75,13 +76,26 @@ export function HistoriqueScreen() {
               return (
                 <article key={entry.id} className="cad-card rounded-2xl p-4 flex flex-wrap items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0 flex-1">
-                    <span
-                      className={`px-2 py-0.5 rounded border text-[11px] font-bold font-mono tabular-nums whitespace-nowrap shrink-0 mt-0.5 ${badge.className}`}
-                    >
-                      {entry.delta_unites !== undefined && entry.delta_unites !== 0
-                        ? `${deltaPositive ? '+' : ''}${formatNumberFR(entry.delta_unites)} u.`
-                        : badge.label}
-                    </span>
+                    <div className="flex flex-col items-start gap-1 shrink-0 mt-0.5">
+                      {entry.action === 'SORTIE' && entry.delta_unites !== undefined && entry.delta_unites !== 0 ? (
+                        <>
+                          <span className={`px-2 py-0.5 rounded border text-[10px] font-bold font-mono tracking-wider whitespace-nowrap ${badge.className}`}>
+                            SORTIE
+                          </span>
+                          <span className="text-[11px] font-bold font-mono tabular-nums text-orange-300">
+                            {formatNumberFR(entry.delta_unites)} u.
+                          </span>
+                        </>
+                      ) : (
+                        <span
+                          className={`px-2 py-0.5 rounded border text-[11px] font-bold font-mono tabular-nums whitespace-nowrap ${badge.className}`}
+                        >
+                          {entry.delta_unites !== undefined && entry.delta_unites !== 0
+                            ? `${deltaPositive ? '+' : ''}${formatNumberFR(entry.delta_unites)} u.`
+                            : badge.label}
+                        </span>
+                      )}
+                    </div>
 
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-white truncate">

@@ -146,6 +146,7 @@ export interface ProductionRequest {
 }
 
 export type AuditAction =
+  | 'SORTIE'
   | 'AJOUT'
   | 'MODIFICATION'
   | 'VIDE'

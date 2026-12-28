@@ -30,16 +30,53 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidStockMovement(data, docId) {
+      return data.keys().hasAll([
+          'id', 'action', 'nom_produit', 'entrepot', 'etage', 'zone', 'code_rangee',
+          'code_lot', 'palettes_sorties', 'pieces_sorties', 'qte_par_palette',
+          'delta_unites', 'remaining_units', 'details', 'user', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'action', 'nom_produit', 'entrepot', 'etage', 'zone', 'code_rangee',
+          'code_lot', 'palettes_sorties', 'pieces_sorties', 'qte_par_palette',
+          'delta_unites', 'remaining_units', 'details', 'user', 'createdAt'
+        ])
+        && data.id is string && data.id == docId && data.id.size() >= 1 && data.id.size() <= 64 && data.id.matches('^[a-z0-9_\\-]+$')
+        && data.action is string && data.action == 'SORTIE'
+        && data.nom_produit is string && data.nom_produit.size() >= 1 && data.nom_produit.size() <= 120
+        && data.entrepot is string && data.entrepot.size() <= 80
+        && data.etage is string && data.etage.size() <= 60
+        && data.zone is string && data.zone.size() <= 60
+        && data.code_rangee is string && data.code_rangee.size() <= 80
+        && data.code_lot is string && data.code_lot.size() <= 32
+        && data.palettes_sorties is number && data.palettes_sorties >= 0 && data.palettes_sorties <= 100000
+        && data.pieces_sorties is number && data.pieces_sorties >= 0 && data.pieces_sorties <= 1000000
+        && data.qte_par_palette is number && data.qte_par_palette >= 0 && data.qte_par_palette <= 1000000
+        && data.delta_unites is number && data.delta_unites < 0 && data.delta_unites >= -100000000
+        && data.remaining_units is number && data.remaining_units >= 0 && data.remaining_units <= 100000000
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 240
+        && data.user is string && data.user.size() >= 1 && data.user.size() <= 80
+        && data.createdAt == request.time;
+    }
+
     // Cloud-synced operator accounts (no email PII stored in Firestore).
     // Supports custom username/password sign-in inside the mobile APK where no Google Auth token exists.
     match /app_users/{userId} {
       allow get: if isValidId(userId);
-      allow list: if request.query.limit != null && request.query.limit <= 100 && existing().id is string;
+      allow list: if request.query.limit != null && request.query.limit <= 100;
       allow create: if isValidId(userId)
         && isValidAppUser(incoming(), userId)
         && (incoming().isPrimary == false || userId == 'akram_mazzal');
       allow update: if false;
       allow delete: if isValidId(userId) && existing().isPrimary == false;
+    }
+
+    // Immutable cross-device stock sortie audit trail.
+    match /stock_movements/{movementId} {
+      allow get: if isValidId(movementId);
+      allow list: if request.query.limit != null && request.query.limit <= 100;
+      allow create: if isValidId(movementId) && isValidStockMovement(incoming(), movementId);
+      allow update, delete: if false;
     }
   }
 }

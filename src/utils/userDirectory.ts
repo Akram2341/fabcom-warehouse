@@ -34,6 +34,14 @@ export function userDocIdFromUsername(rawUsername: string): string {
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, CLOUD_USER_CONSTRAINTS.idMaxLength);
+  if (
+    normalized === 'akram' ||
+    normalized === 'akram_mazzal' ||
+    normalized === 'akram_mzzal' ||
+    normalized === 'akramakrnu_gmail_com'
+  ) {
+    return 'akram_mazzal';
+  }
   return normalized || 'user';
 }
 

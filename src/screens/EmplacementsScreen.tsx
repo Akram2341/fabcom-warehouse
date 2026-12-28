@@ -1,5 +1,5 @@
 import { memo, useDeferredValue, useMemo, useState } from 'react';
-import { AlertCircle, Pencil, Search } from 'lucide-react';
+import { AlertCircle, ArrowUpRight, Pencil, Search } from 'lucide-react';
 import { ProductIcon } from '../components/ProductIcon';
 import { useWarehouse } from '../context/WarehouseContext';
 import type { InventoryRow } from '../types/warehouse';
@@ -19,6 +19,7 @@ export type EmplacementFilter = 'all' | 'surplus' | 'same_lot';
 interface EmplacementsScreenProps {
   initialFilter?: EmplacementFilter;
   onEditRow: (row: InventoryRow) => void;
+  onSortieRow: (row: InventoryRow) => void;
 }
 
 interface EmplacementGroup {
@@ -47,6 +48,7 @@ function getEmplacementScopeKey(row: InventoryRow): string {
 export function EmplacementsScreen({
   initialFilter = 'all',
   onEditRow,
+  onSortieRow,
 }: EmplacementsScreenProps) {
   const { inventory, sheetsStatus } = useWarehouse();
   const [search, setSearch] = useState('');
@@ -351,7 +353,12 @@ export function EmplacementsScreen({
         ) : (
           <div className="space-y-3">
             {filteredGroups.map((group) => (
-              <EmplacementCard key={group.key} group={group} onEditRow={onEditRow} />
+              <EmplacementCard
+                key={group.key}
+                group={group}
+                onEditRow={onEditRow}
+                onSortieRow={onSortieRow}
+              />
             ))}
           </div>
         )}
@@ -363,9 +370,11 @@ export function EmplacementsScreen({
 const EmplacementCard = memo(function EmplacementCard({
   group,
   onEditRow,
+  onSortieRow,
 }: {
   group: EmplacementGroup;
   onEditRow: (row: InventoryRow) => void;
+  onSortieRow: (row: InventoryRow) => void;
 }) {
   const primary = group.items[0];
 
@@ -441,14 +450,26 @@ const EmplacementCard = memo(function EmplacementCard({
             </div>
           </div>
           {group.items.length === 1 && (
-            <button
-              type="button"
-              onClick={() => onEditRow(primary)}
-              className="h-9 px-3 rounded-xl bg-sky-400/12 border border-sky-400/35 hover:bg-sky-400/22 text-sky-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Pencil size={13} />
-              <span className="hidden sm:inline">Modifier</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              {primary.qte_total > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onSortieRow(primary)}
+                  className="h-9 px-3 rounded-xl bg-amber-400/18 border border-amber-400/60 hover:bg-amber-400/28 text-amber-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <ArrowUpRight size={13} />
+                  <span>Sortie</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onEditRow(primary)}
+                className="h-9 px-3 rounded-xl bg-sky-400/12 border border-sky-400/35 hover:bg-sky-400/22 text-sky-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Pencil size={13} />
+                <span className="hidden sm:inline">Modifier</span>
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -490,6 +511,17 @@ const EmplacementCard = memo(function EmplacementCard({
               <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums">
                 <span className="text-sky-300 font-semibold">{item.nbre_de_p} pal.</span>
                 <span className="text-slate-400">{formatNumberFR(item.qte_total)} u.</span>
+                {item.qte_total > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onSortieRow(item)}
+                    aria-label={`Sortie ${item.nom_produit}`}
+                    className="h-7 px-2.5 rounded-lg bg-amber-400/18 border border-amber-400/60 hover:bg-amber-400/28 text-amber-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <ArrowUpRight size={11} />
+                    <span>Sortie</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onEditRow(item)}

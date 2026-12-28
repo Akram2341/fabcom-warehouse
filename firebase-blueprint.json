@@ -47,12 +47,126 @@
         }
       },
       "required": ["id", "username", "role", "passwordHash", "isPrimary", "createdBy", "createdAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable cross-device stock sortie audit record created when an operator takes pallets or pieces out of stock.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique movement ID matching the Firestore document ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "description": "Movement action type.",
+          "enum": ["SORTIE"]
+        },
+        "nom_produit": {
+          "type": "string",
+          "description": "Product name removed from stock.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "entrepot": {
+          "type": "string",
+          "description": "Warehouse name.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "etage": {
+          "type": "string",
+          "description": "Floor label (may be empty for single-floor warehouses).",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "zone": {
+          "type": "string",
+          "description": "Zone code (may be empty).",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "code_rangee": {
+          "type": "string",
+          "description": "Rack or location code.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "code_lot": {
+          "type": "string",
+          "description": "Batch/lot code (DDMMYY or empty).",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "palettes_sorties": {
+          "type": "number",
+          "description": "Number of full pallets removed."
+        },
+        "pieces_sorties": {
+          "type": "number",
+          "description": "Additional loose pieces removed."
+        },
+        "qte_par_palette": {
+          "type": "number",
+          "description": "Units per pallet at the time of removal."
+        },
+        "delta_unites": {
+          "type": "number",
+          "description": "Negative unit change removed from stock."
+        },
+        "remaining_units": {
+          "type": "number",
+          "description": "Remaining total units in that location after sortie."
+        },
+        "details": {
+          "type": "string",
+          "description": "Human-readable movement summary.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "user": {
+          "type": "string",
+          "description": "Display name of the operator who performed the sortie.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the movement was recorded."
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "nom_produit",
+        "entrepot",
+        "etage",
+        "zone",
+        "code_rangee",
+        "code_lot",
+        "palettes_sorties",
+        "pieces_sorties",
+        "qte_par_palette",
+        "delta_unites",
+        "remaining_units",
+        "details",
+        "user",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
     "/app_users/{userId}": {
       "schema": { "$ref": "#/entities/AppUserAccount" },
       "description": "Cloud-synced operator accounts for cross-device login and admin management."
+    },
+    "/stock_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Immutable cross-device stock sortie audit trail visible in Historique on all phones."
     }
   }
 }

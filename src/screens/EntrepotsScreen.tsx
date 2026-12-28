@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowUpRight,
   Layers,
   Pencil,
   RefreshCw,
@@ -25,9 +26,10 @@ import {
 
 interface EntrepotsScreenProps {
   onEditRow: (row: InventoryRow) => void;
+  onSortieRow: (row: InventoryRow) => void;
 }
 
-export function EntrepotsScreen({ onEditRow }: EntrepotsScreenProps) {
+export function EntrepotsScreen({ onEditRow, onSortieRow }: EntrepotsScreenProps) {
   const { warehouses, inventory, sheetsStatus, sheetsError, syncFromSheets } = useWarehouse();
   const [selectedWhId, setSelectedWhId] = useState<string>(warehouses[0]?.id || '');
   const [selectedFloorKey, setSelectedFloorKey] = useState<string>('');
@@ -487,6 +489,7 @@ export function EntrepotsScreen({ onEditRow }: EntrepotsScreenProps) {
                     rowCapacity={rowCapacity}
                     lineCount={lineCount}
                     onEditRow={onEditRow}
+                    onSortieRow={onSortieRow}
                   />
                 );
               })}
@@ -504,6 +507,7 @@ interface FloorStockCardProps {
   rowCapacity: number;
   lineCount: number;
   onEditRow: (row: InventoryRow) => void;
+  onSortieRow: (row: InventoryRow) => void;
 }
 
 const FloorStockCard = memo(function FloorStockCard({
@@ -512,6 +516,7 @@ const FloorStockCard = memo(function FloorStockCard({
   rowCapacity,
   lineCount,
   onEditRow,
+  onSortieRow,
 }: FloorStockCardProps) {
   const meta = detectProductMeta(row.nom_produit);
   const parsedEmp = parseEmplacement(row.code_rangee, row.zone);
@@ -621,14 +626,26 @@ const FloorStockCard = memo(function FloorStockCard({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onEditRow(row)}
-            className="h-9 px-3.5 rounded-xl bg-sky-400/15 border border-sky-400/45 hover:bg-sky-400/25 text-sky-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-          >
-            <Pencil size={13} />
-            <span>{isEmpty ? 'Affecter' : 'Modifier'}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            {!isEmpty && (
+              <button
+                type="button"
+                onClick={() => onSortieRow(row)}
+                className="h-9 px-3.5 rounded-xl bg-amber-400/18 border border-amber-400/60 hover:bg-amber-400/28 text-amber-200 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <ArrowUpRight size={14} />
+                <span>Sortie</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onEditRow(row)}
+              className="h-9 px-3.5 rounded-xl bg-sky-400/15 border border-sky-400/45 hover:bg-sky-400/25 text-sky-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Pencil size={13} />
+              <span>{isEmpty ? 'Affecter' : 'Modifier'}</span>
+            </button>
+          </div>
         </div>
       </div>
     </article>

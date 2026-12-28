@@ -27,6 +27,10 @@ import {
   userDocIdFromUsername,
 } from '../utils/userDirectory';
 import {
+  recordCloudSortieMovement,
+  subscribeCloudStockMovements,
+} from '../utils/stockMovements';
+import {
   DEFAULT_SHEETS_WEB_APP_URL,
   fetchGoogleSheetsData,
   postGoogleSheetsCommande,
@@ -36,6 +40,7 @@ import {
 } from '../utils/sheetsApi';
 import {
   computeTotal,
+  formatNumberFR,
   hashPassword,
   makeId,
   normalizeText,
@@ -140,6 +145,11 @@ interface WarehouseContextValue {
   logout: () => void;
   refreshData: () => void;
   updateInventoryRow: (id: string, input: UpdateRowInput) => Promise<void>;
+  sortieInventoryRow: (
+    id: string,
+    palettesOut: number,
+    piecesOut?: number
+  ) => Promise<{ ok: boolean; error?: string }>;
   emptyInventoryRow: (id: string) => Promise<void>;
   addInventoryRow: (input: AddRowInput) => void;
   importInventoryRows: (rows: InventoryRow[], mode: 'replace' | 'merge', fileName: string) => void;
@@ -173,6 +183,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   const [inventory, setInventory] = useState<InventoryRow[]>(INITIAL_INVENTORY);
   const [orders, setOrders] = useState<ProductionRequest[]>(INITIAL_ORDERS);
   const [history, setHistory] = useState<HistoryLogEntry[]>(INITIAL_HISTORY);
+  const [cloudMovements, setCloudMovements] = useState<HistoryLogEntry[]>([]);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -434,6 +445,33 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
     );
     return unsubscribe;
   }, [ready, session?.username, session?.role, showToast]);
+
+  // Real-time Firestore listener for cross-device stock sortie history
+  useEffect(() => {
+    if (!ready || !session) return;
+    const unsubscribe = subscribeCloudStockMovements(
+      (entries) => {
+        setCloudMovements(entries);
+      },
+      (err) => {
+        console.warn('[Firestore] Stock movements listener warning:', err);
+      }
+    );
+    return unsubscribe;
+  }, [ready, session]);
+
+  const mergedHistory = useMemo<HistoryLogEntry[]>(() => {
+    const byId = new Map<string, HistoryLogEntry>();
+    for (const entry of history) {
+      byId.set(entry.id, entry);
+    }
+    for (const mv of cloudMovements) {
+      byId.set(mv.id, mv);
+    }
+    return Array.from(byId.values())
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, 250);
+  }, [history, cloudMovements]);
 
   // Persist changes to localStorage
   useEffect(() => {
@@ -806,8 +844,13 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
 
       // 3) Safety fallback: never lock out primary admin if cloud doc hasn't seeded yet
       if (!matched && cloudChecked) {
+        const docIdAlias = userDocIdFromUsername(username);
         const localPrimary = users.find(
-          (u) => u.isPrimary && normalizeText(u.username) === normalizeText(username)
+          (u) =>
+            u.isPrimary &&
+            (normalizeText(u.username) === normalizeText(username) ||
+              u.email.toLowerCase() === mappedEmail.toLowerCase() ||
+              userDocIdFromUsername(u.username) === docIdAlias)
         );
         if (localPrimary) matched = localPrimary;
       }
@@ -952,6 +995,157 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [inventory, pushLog, recomputeFloorKpis, session, sheetsUrl, showToast, syncFromSheets]
+  );
+
+  const sortieInventoryRow = useCallback(
+    async (
+      id: string,
+      rawPalettesOut: number,
+      rawPiecesOut = 0
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const target = inventory.find((r) => r.id === id);
+      if (!target) return { ok: false, error: 'Article introuvable.' };
+
+      const qteParPalette = Math.max(0, Math.round(target.qte_par_palette));
+      const palettesOut = Math.max(0, Math.round(rawPalettesOut));
+      const piecesOut = Math.max(0, Math.round(rawPiecesOut));
+      const removedUnits = palettesOut * qteParPalette + piecesOut;
+
+      if (removedUnits <= 0) {
+        return { ok: false, error: 'Indiquez au moins 1 palette ou pièce à sortir.' };
+      }
+      if (removedUnits > target.qte_total) {
+        return {
+          ok: false,
+          error: `Stock insuffisant (${formatNumberFR(target.qte_total)} unités disponibles).`,
+        };
+      }
+
+      const remainingUnits = target.qte_total - removedUnits;
+      let newNbreP = 0;
+      let newAjout = 0;
+      if (palettesOut <= target.nbre_de_p && piecesOut <= target.ajout_pieces) {
+        newNbreP = target.nbre_de_p - palettesOut;
+        newAjout = target.ajout_pieces - piecesOut;
+      } else if (qteParPalette > 0) {
+        newNbreP = Math.floor(remainingUnits / qteParPalette);
+        newAjout = remainingUnits % qteParPalette;
+      } else {
+        newNbreP = 0;
+        newAjout = remainingUnits;
+      }
+
+      const nowMs = Date.now();
+      const isoNow = new Date(nowMs).toISOString();
+      const worker = session?.username || 'UTILISATEUR';
+
+      const updated: InventoryRow = {
+        ...target,
+        nbre_de_p: newNbreP,
+        ajout_pieces: newAjout,
+        qte_total: remainingUnits,
+        updatedAt: isoNow,
+        updatedBy: worker,
+      };
+
+      // Optimistic update immediately + 5s refresh lockout
+      mutationEpochRef.current += 1;
+      lastMutationMsRef.current = nowMs;
+      pendingRowEditsRef.current.set(id, { row: updated, savedAt: nowMs });
+
+      const nextInventory = inventory.map((r) => (r.id === id ? updated : r));
+      setInventory(nextInventory);
+      recomputeFloorKpis(nextInventory);
+      setLastSyncAt(isoNow);
+
+      const parts: string[] = [];
+      if (palettesOut > 0) {
+        parts.push(`${palettesOut} pal. × ${formatNumberFR(qteParPalette)}`);
+      }
+      if (piecesOut > 0) {
+        parts.push(`${formatNumberFR(piecesOut)} pcs`);
+      }
+      const details = `Sortie : ${parts.join(' + ')} = ${formatNumberFR(removedUnits)} u. (reste : ${formatNumberFR(remainingUnits)} u.)`;
+
+      const movementId = `srv_${nowMs}_${Math.random().toString(36).slice(2, 8)}`;
+      const optimisticEntry: HistoryLogEntry = {
+        id: movementId,
+        action: 'SORTIE',
+        nom_produit: target.nom_produit,
+        entrepot: target.entrepot || undefined,
+        zone: target.zone || undefined,
+        code_rangee: target.code_rangee || undefined,
+        code_lot: target.code_lot || undefined,
+        delta_unites: -removedUnits,
+        details,
+        user: worker,
+        timestamp: isoNow,
+      };
+
+      // Show immediately in Historique on this phone, then persist across all phones in Firestore
+      setCloudMovements((prev) => [optimisticEntry, ...prev.filter((m) => m.id !== movementId)].slice(0, 100));
+
+      void recordCloudSortieMovement({
+        id: movementId,
+        nom_produit: target.nom_produit,
+        entrepot: target.entrepot || '',
+        etage: target.etage || '',
+        zone: target.zone || '',
+        code_rangee: target.code_rangee || '',
+        code_lot: target.code_lot || '',
+        palettes_sorties: palettesOut,
+        pieces_sorties: piecesOut,
+        qte_par_palette: qteParPalette,
+        delta_unites: -removedUnits,
+        remaining_units: remainingUnits,
+        details,
+        user: worker,
+      }).catch((err) => {
+        console.warn('[Firestore] Failed to record sortie movement:', err);
+      });
+
+      if (target.tab_name && target.row_num !== undefined) {
+        showToast(`Sortie de ${formatNumberFR(removedUnits)} u. en cours…`);
+        const res = await postGoogleSheetsStockUpdate(sheetsUrl, {
+          type: 'update_stock',
+          tab_name: target.tab_name,
+          row_num: target.row_num,
+          emp_col_1based: target.emp_col_1based ?? 1,
+          worker,
+          warehouse: target.entrepot,
+          floor: target.etage,
+          emplacement: target.code_rangee,
+          new_type: updated.nom_produit,
+          item_type: updated.nom_produit,
+          new_code_lot: updated.code_lot,
+          code_lot: updated.code_lot,
+          new_qte_p: updated.qte_par_palette,
+          new_nbre_p: newNbreP,
+          new_ajout: newAjout,
+        });
+        if (res.ok) {
+          lastMutationMsRef.current = Date.now();
+          setSheetsStatus('connected');
+          showToast(`Sortie enregistrée (-${formatNumberFR(removedUnits)} u.)`);
+          if (postSaveTimerRef.current !== null) {
+            window.clearTimeout(postSaveTimerRef.current);
+          }
+          postSaveTimerRef.current = window.setTimeout(() => {
+            if (openModalsRef.current.size === 0) {
+              void syncFromSheets(undefined, true);
+            }
+          }, SAVE_LOCKOUT_MS + 250);
+          return { ok: true };
+        }
+        setSheetsError(res.error || 'Échec de synchronisation.');
+        showToast(res.error || 'Sortie sauvée localement · erreur Sheets');
+        return { ok: false, error: res.error };
+      }
+
+      showToast(`Sortie enregistrée (-${formatNumberFR(removedUnits)} u.)`);
+      return { ok: true };
+    },
+    [inventory, recomputeFloorKpis, session, sheetsUrl, showToast, syncFromSheets]
   );
 
   const emptyInventoryRow = useCallback(
@@ -1449,7 +1643,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       warehouses,
       inventory,
       orders,
-      history,
+      history: mergedHistory,
       isOnline,
       lastSyncAt,
       sheetsUrl,
@@ -1463,6 +1657,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       logout,
       refreshData,
       updateInventoryRow,
+      sortieInventoryRow,
       emptyInventoryRow,
       addInventoryRow,
       importInventoryRows,
@@ -1483,7 +1678,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       warehouses,
       inventory,
       orders,
-      history,
+      mergedHistory,
       isOnline,
       lastSyncAt,
       sheetsUrl,
@@ -1497,6 +1692,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
       logout,
       refreshData,
       updateInventoryRow,
+      sortieInventoryRow,
       emptyInventoryRow,
       addInventoryRow,
       importInventoryRows,

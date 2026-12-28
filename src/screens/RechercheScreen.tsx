@@ -1,5 +1,5 @@
 import { memo, useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { Layers, Pencil, Search, Warehouse as WarehouseIcon, X } from 'lucide-react';
+import { ArrowUpRight, Layers, Pencil, Search, Warehouse as WarehouseIcon, X } from 'lucide-react';
 import { detectProductMeta, ProductIcon } from '../components/ProductIcon';
 import { useWarehouse } from '../context/WarehouseContext';
 import type { InventoryRow } from '../types/warehouse';
@@ -18,11 +18,12 @@ import {
 interface RechercheScreenProps {
   initialQuery?: string;
   onEditRow: (row: InventoryRow) => void;
+  onSortieRow: (row: InventoryRow) => void;
 }
 
 const SYNONYM_HINTS = ['BAC L3 GR', 'COUV L4 NE A/Q', 'BL', 'OEIL', 'BOUCHONS', 'POIGNÉES'];
 
-export function RechercheScreen({ initialQuery = '', onEditRow }: RechercheScreenProps) {
+export function RechercheScreen({ initialQuery = '', onEditRow, onSortieRow }: RechercheScreenProps) {
   const { inventory, warehouses } = useWarehouse();
   const [query, setQuery] = useState(initialQuery);
   const deferredQuery = useDeferredValue(query);
@@ -275,6 +276,7 @@ export function RechercheScreen({ initialQuery = '', onEditRow }: RechercheScree
                 rowNbreP={rowNbreP}
                 rowCapacity={rowCapacity}
                 onEditRow={onEditRow}
+                onSortieRow={onSortieRow}
               />
             );
           })}
@@ -290,6 +292,7 @@ interface SearchResultCardProps {
   rowNbreP: number;
   rowCapacity: number;
   onEditRow: (row: InventoryRow) => void;
+  onSortieRow: (row: InventoryRow) => void;
 }
 
 const SearchResultCard = memo(function SearchResultCard({
@@ -298,6 +301,7 @@ const SearchResultCard = memo(function SearchResultCard({
   rowNbreP,
   rowCapacity,
   onEditRow,
+  onSortieRow,
 }: SearchResultCardProps) {
   const isEmpty = row.qte_total === 0;
   const isOver = rowCapacity > 0 && rowNbreP > rowCapacity;
@@ -401,14 +405,26 @@ const SearchResultCard = memo(function SearchResultCard({
             </div>
             <div className="text-xs text-slate-400">unités totales</div>
           </div>
-          <button
-            type="button"
-            onClick={() => onEditRow(row)}
-            className="h-10 px-4 rounded-xl bg-sky-400/15 border border-sky-400/45 hover:bg-sky-400/25 text-sky-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Pencil size={14} />
-            <span>Modifier</span>
-          </button>
+          <div className="flex items-center gap-2">
+            {!isEmpty && (
+              <button
+                type="button"
+                onClick={() => onSortieRow(row)}
+                className="h-10 px-4 rounded-xl bg-amber-400/18 border border-amber-400/60 hover:bg-amber-400/28 text-amber-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <ArrowUpRight size={15} />
+                <span>Sortie</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onEditRow(row)}
+              className="h-10 px-4 rounded-xl bg-sky-400/15 border border-sky-400/45 hover:bg-sky-400/25 text-sky-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Pencil size={14} />
+              <span>Modifier</span>
+            </button>
+          </div>
         </div>
       </div>
     </article>
