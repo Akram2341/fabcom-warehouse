@@ -27,7 +27,10 @@ export async function checkForAppUpdate(): Promise<boolean> {
   if (!currentBundle) return false;
 
   try {
-    const checkUrl = new URL('./index.html', window.location.href);
+    const baseHref = window.location.pathname.endsWith('/') || window.location.pathname.endsWith('.html')
+      ? window.location.href
+      : `${window.location.origin}${window.location.pathname}/`;
+    const checkUrl = new URL('./index.html', baseHref);
     checkUrl.searchParams.set('_t', String(Date.now()));
     const response = await fetch(checkUrl.toString(), {
       method: 'GET',

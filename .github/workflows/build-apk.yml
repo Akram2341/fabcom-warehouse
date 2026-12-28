@@ -51,7 +51,7 @@ jobs:
       - name: Configure Capacitor & Auto-Update URL
         run: |
           npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
-          npx cap init "FABCOM Stock" "com.fabcom.warehouse" --web-dir=dist
+          rm -f capacitor.config.ts capacitor.config.js capacitor.config.json
           node -e '
             const fs = require("fs");
             const siteUrl = "https://" + "akram2341" + ".github.io/fabcom-warehouse/";
@@ -61,7 +61,8 @@ jobs:
               webDir: "dist",
               server: {
                 url: siteUrl,
-                cleartext: true
+                cleartext: true,
+                androidScheme: "https"
               }
             };
             fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2));
@@ -71,6 +72,11 @@ jobs:
 
       - name: Enable True Android Edge-to-Edge Fullscreen
         run: |
+          MANIFEST_XML="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "android.permission.ACCESS_NETWORK_STATE" "$MANIFEST_XML"; then
+            sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />|' "$MANIFEST_XML"
+          fi
+
           STYLES_XML="android/app/src/main/res/values/styles.xml"
           cat << 'EOF' > "$STYLES_XML"
           <?xml version="1.0" encoding="utf-8"?>
@@ -104,11 +110,7 @@ jobs:
           cat << 'EOF' > "$MAIN_ACT"
           package com.fabcom.warehouse;
 
-          import android.content.Context;
           import android.graphics.Color;
-          import android.net.ConnectivityManager;
-          import android.net.Network;
-          import android.net.NetworkCapabilities;
           import android.os.Build;
           import android.os.Bundle;
           import android.view.Window;
@@ -121,46 +123,36 @@ jobs:
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
-              private boolean isOnline() {
-                  ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-                  if (cm == null) return false;
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                      Network nw = cm.getActiveNetwork();
-                      if (nw == null) return false;
-                      NetworkCapabilities caps = cm.getNetworkCapabilities(nw);
-                      return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
-                  }
-                  return true;
-              }
-
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
-                  Window window = getWindow();
-                  WindowCompat.setDecorFitsSystemWindows(window, false);
-                  window.setStatusBarColor(Color.TRANSPARENT);
-                  window.setNavigationBarColor(Color.TRANSPARENT);
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                      WindowManager.LayoutParams lp = window.getAttributes();
-                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-                      window.setAttributes(lp);
-                  }
-                  WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
-                  if (controller != null) {
-                      controller.hide(WindowInsetsCompat.Type.systemBars());
-                      controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                  try {
+                      Window window = getWindow();
+                      WindowCompat.setDecorFitsSystemWindows(window, false);
+                      window.setStatusBarColor(Color.TRANSPARENT);
+                      window.setNavigationBarColor(Color.TRANSPARENT);
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                          WindowManager.LayoutParams lp = window.getAttributes();
+                          lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                          window.setAttributes(lp);
+                      }
+                      WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+                      if (controller != null) {
+                          controller.hide(WindowInsetsCompat.Type.systemBars());
+                          controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                      }
+                  } catch (Throwable ignored) {
+                      // Keep launching cleanly even on older/custom Android skins
                   }
 
-                  if (getBridge() != null && getBridge().getWebView() != null) {
-                      WebView webView = getBridge().getWebView();
-                      WebSettings settings = webView.getSettings();
-                      if (isOnline()) {
-                          webView.clearCache(true);
-                          settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
-                          webView.loadUrl("https://akram2341.github.io/fabcom-warehouse/?_v=" + System.currentTimeMillis());
-                      } else {
-                          settings.setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
+                  try {
+                      if (getBridge() != null && getBridge().getWebView() != null) {
+                          WebView webView = getBridge().getWebView();
+                          WebSettings settings = webView.getSettings();
+                          settings.setCacheMode(WebSettings.LOAD_DEFAULT);
                       }
+                  } catch (Throwable ignored) {
+                      // Safe fallback to default WebView settings
                   }
               }
           }
