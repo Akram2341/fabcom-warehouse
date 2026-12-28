@@ -30,6 +30,7 @@ import {
   recordCloudSortieMovement,
   subscribeCloudStockMovements,
 } from '../utils/stockMovements';
+import { checkForAppUpdate } from '../utils/autoUpdate';
 import {
   DEFAULT_SHEETS_WEB_APP_URL,
   fetchGoogleSheetsData,
@@ -876,6 +877,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshData = useCallback(() => {
+    void checkForAppUpdate();
     void syncFromSheets(undefined, false);
   }, [syncFromSheets]);
 
