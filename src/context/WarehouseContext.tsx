@@ -172,6 +172,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
   const sheetsStatusRef = useRef<SheetsSyncStatus>('idle');
   sheetsStatusRef.current = sheetsStatus;
   const isFetchingRef = useRef(false);
+  const consecutiveSyncFailuresRef = useRef(0);
   const mutationEpochRef = useRef(0);
   const lastMutationMsRef = useRef(0);
   const lastSyncMsRef = useRef(0);
@@ -460,6 +461,7 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         }
         setHistory(result.history);
         setOrders(mergedCommandes);
+        consecutiveSyncFailuresRef.current = 0;
         setSheetsStatus('connected');
         setSheetsError(null);
         lastSyncMsRef.current = nowMs;
@@ -471,10 +473,11 @@ export function WarehouseProvider({ children }: { children: React.ReactNode }) {
         }
         return true;
       } catch (err) {
+        consecutiveSyncFailuresRef.current += 1;
         if (err instanceof SheetsApiError && err.code === 'AUTH_REQUIRED') {
           setSheetsStatus('auth_required');
           setSheetsError(err.message);
-        } else {
+        } else if (!silent || sheetsStatusRef.current !== 'connected' || consecutiveSyncFailuresRef.current >= 3) {
           setSheetsStatus('error');
           setSheetsError(
             err instanceof Error

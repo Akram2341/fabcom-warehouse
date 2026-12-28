@@ -107,13 +107,64 @@ function normalizeAction(raw: string): AuditAction {
   return 'MODIFICATION';
 }
 
-export async function fetchGoogleSheetsData(url: string): Promise<SheetsFetchResult> {
-  let response: Response;
+function appendCacheBuster(rawUrl: string): string {
   try {
-    response = await fetch(url, { redirect: 'follow', cache: 'no-store' });
-  } catch (err) {
-    console.error('[Google Sheets GET] Network/CORS error:', err, { url });
-    const detail = err instanceof Error ? err.message : String(err);
+    const parsed = new URL(rawUrl);
+    parsed.searchParams.set('_t', String(Date.now()));
+    return parsed.toString();
+  } catch {
+    const sep = rawUrl.includes('?') ? '&' : '?';
+    return `${rawUrl}${sep}_t=${Date.now()}`;
+  }
+}
+
+async function fetchWithTimeout(
+  input: string,
+  init: RequestInit,
+  timeoutMs = 18000
+): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return fetch(input, init);
+  }
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+export async function fetchGoogleSheetsData(url: string): Promise<SheetsFetchResult> {
+  const candidates = [appendCacheBuster(url), url];
+  let response: Response | null = null;
+  let lastErr: unknown = null;
+
+  for (let attempt = 0; attempt < candidates.length; attempt++) {
+    try {
+      response = await fetchWithTimeout(
+        candidates[attempt],
+        { redirect: 'follow' },
+        18000
+      );
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < candidates.length - 1) {
+        await new Promise((resolve) => globalThis.setTimeout(resolve, 650));
+      }
+    }
+  }
+
+  if (!response || lastErr) {
+    console.warn('[Google Sheets GET] Network/CORS warning:', lastErr, { url });
+    const detail =
+      lastErr instanceof Error
+        ? lastErr.name === 'AbortError'
+          ? 'Délai dépassé (18s)'
+          : lastErr.message
+        : String(lastErr);
     throw new SheetsApiError(
       'NETWORK',
       `Impossible de joindre Google Sheets (${detail}).`
@@ -124,7 +175,7 @@ export async function fetchGoogleSheetsData(url: string): Promise<SheetsFetchRes
   const text = await response.text();
 
   if (!response.ok) {
-    console.error('[Google Sheets GET] HTTP error:', {
+    console.warn('[Google Sheets GET] HTTP error:', {
       status: response.status,
       statusText: response.statusText,
       url: response.url,
@@ -454,22 +505,25 @@ async function postGoogleSheetsPayload(
   label: string
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    const response = await fetch(url, {
-      method: 'POST',
-      redirect: 'follow',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload),
-    });
+    const response = await fetchWithTimeout(
+      url,
+      {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+      },
+      20000
+    );
 
     const contentType = response.headers.get('content-type') || '';
     const text = await response.text();
 
     if (contentType.includes('text/html') && text.includes('accounts.google.com')) {
-      console.error(`[Google Sheets POST ${label}] Redirected to Google Sign-In:`, {
+      console.warn(`[Google Sheets POST ${label}] Redirected to Google Sign-In:`, {
         status: response.status,
         finalUrl: response.url,
         contentType,
-        bodyPreview: text.slice(0, 300),
       });
       return {
         ok: false,
@@ -478,11 +532,9 @@ async function postGoogleSheetsPayload(
     }
 
     if (!response.ok) {
-      console.error(`[Google Sheets POST ${label}] HTTP error:`, {
+      console.warn(`[Google Sheets POST ${label}] HTTP error:`, {
         status: response.status,
         statusText: response.statusText,
-        contentType,
-        bodyPreview: text.slice(0, 300),
       });
       return { ok: false, error: `Erreur serveur Google Sheets (${response.status}).` };
     }
@@ -491,21 +543,26 @@ async function postGoogleSheetsPayload(
       try {
         const parsed = JSON.parse(text) as Record<string, unknown>;
         if (parsed.status === 'error' || parsed.ok === false || parsed.success === false) {
-          console.error(`[Google Sheets POST ${label}] Script returned error JSON:`, parsed);
+          console.warn(`[Google Sheets POST ${label}] Script returned error JSON:`, parsed);
           return {
             ok: false,
             error: toStringVal(parsed.message || parsed.error, 'Mise à jour refusée par Google Sheets.'),
           };
         }
       } catch (parseErr) {
-        console.error(`[Google Sheets POST ${label}] Could not parse JSON response:`, parseErr, text.slice(0, 300));
+        console.warn(`[Google Sheets POST ${label}] Could not parse JSON response:`, parseErr);
       }
     }
 
     return { ok: true };
   } catch (err) {
-    console.error(`[Google Sheets POST ${label}] Network/CORS error:`, err, { url, payload });
-    const detail = err instanceof Error ? err.message : String(err);
+    console.warn(`[Google Sheets POST ${label}] Network/CORS warning:`, err, { url });
+    const detail =
+      err instanceof Error
+        ? err.name === 'AbortError'
+          ? 'Délai dépassé (20s)'
+          : err.message
+        : String(err);
     return {
       ok: false,
       error: `Impossible d'envoyer vers Google Sheets (${detail}).`,
